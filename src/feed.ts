@@ -5,7 +5,12 @@ const GAP_MIN_PX = 20;
 const GAP_MAX_PX = 100;
 const NO_DIAPER_THRESHOLD_MS = 30 * 60 * 1000; // 30 min
 
-export async function renderFeed(container: HTMLElement, changes: Change[]): Promise<void> {
+export interface FeedOptions {
+  punishmentPerInfractionMs?: number;
+  streakBreakThresholdMs?: number;
+}
+
+export async function renderFeed(container: HTMLElement, changes: Change[], opts: FeedOptions = {}): Promise<void> {
   if (changes.length === 0) {
     container.innerHTML = `<div class="empty">No changes to show.</div>`;
     return;
@@ -48,6 +53,9 @@ export async function renderFeed(container: HTMLElement, changes: Change[]): Pro
     return GAP_MIN_PX + t * (GAP_MAX_PX - GAP_MIN_PX);
   }
 
+  const breakThresholdMs = opts.streakBreakThresholdMs ?? NO_DIAPER_THRESHOLD_MS;
+  const punishmentMs = opts.punishmentPerInfractionMs;
+
   const timeline = document.createElement("div");
   timeline.className = "timeline";
 
@@ -55,7 +63,8 @@ export async function renderFeed(container: HTMLElement, changes: Change[]): Pro
   const latestEnd = changes[0].endTime ? new Date(changes[0].endTime).getTime() : null;
   if (latestEnd != null && latestEnd < Date.now()) {
     const ongoingMs = Date.now() - latestEnd;
-    timeline.appendChild(renderNoDiaperItem(ongoingMs, true));
+    const infPunishment = (punishmentMs && ongoingMs >= breakThresholdMs) ? punishmentMs : undefined;
+    timeline.appendChild(renderNoDiaperItem(ongoingMs, true, infPunishment));
     timeline.appendChild(renderConnector(GAP_MIN_PX));
   }
 
@@ -80,12 +89,11 @@ export async function renderFeed(container: HTMLElement, changes: Change[]): Pro
     }
 
     if (!isLast) {
-      // gap is stored on segments[i+1] — it represents the no-diaper period
-      // between segments[i] ending and segments[i+1] starting
       const nextGap = segments[i + 1].noDiaperAfterMs;
       if (nextGap > NO_DIAPER_THRESHOLD_MS) {
+        const infPunishment = (punishmentMs && nextGap >= breakThresholdMs) ? punishmentMs : undefined;
         timeline.appendChild(renderConnector(GAP_MIN_PX));
-        timeline.appendChild(renderNoDiaperItem(nextGap));
+        timeline.appendChild(renderNoDiaperItem(nextGap, false, infPunishment));
         timeline.appendChild(renderConnector(GAP_MIN_PX));
       } else {
         timeline.appendChild(renderConnector(gapHeight(nextGap)));
@@ -103,7 +111,7 @@ function renderConnector(heightPx: number): HTMLElement {
   return el;
 }
 
-function renderNoDiaperItem(ms: number, ongoing = false): HTMLElement {
+function renderNoDiaperItem(ms: number, ongoing = false, punishmentMs?: number): HTMLElement {
   const item = document.createElement("div");
   item.className = "tl-item";
 
@@ -112,9 +120,12 @@ function renderNoDiaperItem(ms: number, ongoing = false): HTMLElement {
   item.appendChild(dot);
 
   const card = document.createElement("article");
-  card.className = `entry entry--none${ongoing ? " entry--ongoing" : ""}`;
+  card.className = `entry entry--none${ongoing ? " entry--ongoing" : ""}${punishmentMs ? " entry--infraction" : ""}`;
   const durLabel = ongoing ? `${formatDuration(ms)} and counting` : formatDuration(ms);
-  card.innerHTML = `<span class="no-diaper-label">😢 Taking a break!</span><span class="no-diaper-dur">${durLabel}</span>`;
+  const punishmentTag = punishmentMs
+    ? `<span class="punishment-tag">+${formatDuration(punishmentMs)} punishment</span>`
+    : "";
+  card.innerHTML = `<span class="no-diaper-label">😢 Taking a break!</span><span class="no-diaper-dur">${durLabel}</span>${punishmentTag}`;
   item.appendChild(card);
 
   return item;

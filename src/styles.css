@@ -454,6 +454,204 @@ button.primary:hover {
   padding: 48px 20px;
 }
 
+/* ── Feed split layout ── */
+
+.feed-wrap {
+  display: flex;
+  gap: 20px;
+  align-items: flex-start;
+}
+
+.feed-wrap #feed {
+  flex: 1;
+  min-width: 0;
+}
+
+#lock-timeline {
+  width: 200px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  .feed-wrap { flex-direction: column; }
+  #lock-timeline { width: 100%; }
+}
+
+/* ── Punishment banner ── */
+
+.punishment-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  background: #2a1010;
+  border: 2px solid #8a2020;
+  border-radius: 14px;
+  padding: 10px 16px;
+  margin-bottom: 12px;
+  font-size: 14px;
+}
+
+.punishment-banner--cleared {
+  background: #0f2a1a;
+  border-color: #2a6a4a;
+}
+
+.punishment-icon {
+  font-size: 18px;
+  flex-shrink: 0;
+  line-height: 1.4;
+}
+
+.punishment-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--fg-muted);
+}
+
+.punishment-body strong {
+  color: #ff9090;
+  font-family: 'Fredoka', sans-serif;
+  font-size: 15px;
+}
+
+.punishment-banner--cleared .punishment-body strong {
+  color: var(--ok);
+}
+
+.punishment-served {
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+.punishment-served.muted {
+  font-style: italic;
+}
+
+/* ── Punishment tag on break entries ── */
+
+.punishment-tag {
+  font-size: 11px;
+  color: #ff7070;
+  background: #3a0f0f;
+  border: 1px solid #7a2020;
+  border-radius: 8px;
+  padding: 1px 7px;
+  margin-left: 8px;
+  white-space: nowrap;
+  font-family: 'Fredoka', sans-serif;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.entry--infraction {
+  border-color: #c0392b;
+}
+
+/* ── Chaster lock timeline (right side) ── */
+
+.lock-tl-empty {
+  font-size: 13px;
+  color: var(--fg-dim);
+  font-style: italic;
+  padding: 8px 0;
+  text-align: center;
+}
+
+.lock-timeline {
+  position: relative;
+  padding-left: 22px;
+}
+
+.lock-timeline::before {
+  content: '';
+  position: absolute;
+  left: 7px;
+  top: 12px;
+  bottom: 12px;
+  width: 3px;
+  background: linear-gradient(to bottom, #5a3a8a, #9b72cf, #5a3a8a);
+  border-radius: 2px;
+}
+
+.lock-tl-item {
+  position: relative;
+  margin-bottom: 8px;
+}
+
+.lock-tl-dot {
+  position: absolute;
+  left: -18px;
+  top: 10px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid #6a4aaa;
+  background: var(--bg-elev);
+  z-index: 1;
+  box-sizing: border-box;
+}
+
+.lock-tl-dot--active {
+  border-color: var(--accent);
+  background: #3a2a0a;
+  box-shadow: 0 0 6px rgba(255, 209, 102, 0.4);
+}
+
+.lock-card {
+  background: var(--bg-elev);
+  border: 2px solid #3a2a5a;
+  border-radius: 12px;
+  padding: 8px 10px;
+}
+
+.lock-card--active {
+  border-color: #8a6a00;
+  background: #1e1800;
+}
+
+.lock-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.lock-icon { font-size: 14px; flex-shrink: 0; }
+
+.lock-title {
+  font-family: 'Fredoka', sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lock-badge {
+  margin-left: auto;
+  font-size: 10px;
+  font-family: 'Fredoka', sans-serif;
+  font-weight: 600;
+  color: var(--accent);
+  background: #2a1e00;
+  border: 1px solid #8a6a00;
+  border-radius: 6px;
+  padding: 1px 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.lock-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.lock-date { font-size: 11px; color: var(--fg-dim); }
+.lock-dur  { font-size: 12px; color: var(--fg-muted); font-weight: 600; }
+
 /* ── Admin link (gear on public page) ── */
 
 .admin-link {
