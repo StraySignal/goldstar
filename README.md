@@ -1,4 +1,5 @@
 # dstash-panel
+# THIS APP WAS CODED ALMOST ENTIRELY BY CLAUDE!!! I AM NOT A DEVELOPER AND MY ABILITY TO PROPERLY REVIEW LLM CODE IS LIMITED!!!
 
 A minimal web panel for viewing your recent DiapStash change history. Client-side SPA, OAuth 2.0 + PKCE.
 
