@@ -5,11 +5,21 @@ import {
   getDisplayCount, setDisplayCount,
   getStreakBreakHours,
   getStreakBreakValue, getStreakBreakUnit, setStreakBreak,
+  getPunishmentValue, getPunishmentUnit, setPunishment, getPunishmentMs,
   getShowLongestStreak, setShowLongestStreak,
 } from "./settings";
 import { calculateStreaks, formatStreakDuration } from "./streak";
+import {
+  loadChasterTokens, clearChasterTokens,
+  startChasterLogin, handleChasterCallback,
+  fetchAllLocks, lockStartMs, lockEndMs,
+  type ChasterLock,
+} from "./chaster";
+import { calculatePunishment } from "./punishment";
 
 const app = document.getElementById("app")!;
+
+// ── Boot ──────────────────────────────────────────────────────────────────────
 
 async function boot() {
   try {
@@ -17,6 +27,13 @@ async function boot() {
   } catch (err) {
     renderError(err);
     return;
+  }
+
+  // Chaster is optional — handle its callback silently
+  try {
+    await handleChasterCallback();
+  } catch (err) {
+    console.warn("Chaster callback failed:", err);
   }
 
   if (!loadTokens()) {
@@ -37,12 +54,11 @@ function route() {
 }
 
 window.addEventListener("hashchange", () => {
-  if (!loadTokens()) {
-    renderLogin();
-    return;
-  }
+  if (!loadTokens()) { renderLogin(); return; }
   route();
 });
+
+// ── Views ─────────────────────────────────────────────────────────────────────
 
 function renderLogin() {
   app.innerHTML = `
@@ -64,17 +80,23 @@ function renderPanel() {
       <a href="#admin" class="admin-link" title="Admin panel">⚙</a>
     </header>
     <div id="streak-banner"></div>
+    <div id="punishment-banner"></div>
     <div class="status" id="status"></div>
-    <div id="feed"></div>
+    <div class="feed-wrap">
+      <div id="feed"></div>
+      <div id="lock-timeline"></div>
+    </div>
   `;
 }
 
-function renderStreakBanner(changes: Parameters<typeof calculateStreaks>[0]) {
+// ── Streak banner ─────────────────────────────────────────────────────────────
+
+function renderStreakBanner(allChanges: Parameters<typeof calculateStreaks>[0]) {
   const banner = document.getElementById("streak-banner");
   if (!banner) return;
 
   const thresholdMs = getStreakBreakHours() * 3_600_000;
-  const info = calculateStreaks(changes, thresholdMs);
+  const info = calculateStreaks(allChanges, thresholdMs);
   const showLongest = getShowLongestStreak();
 
   if (!info.isActive && info.currentMs === 0) {
@@ -86,22 +108,100 @@ function renderStreakBanner(changes: Parameters<typeof calculateStreaks>[0]) {
     return;
   }
 
-  const currentLabel = formatStreakDuration(info.currentMs, info.currentDays);
-  const longestLabel = formatStreakDuration(info.longestMs, info.longestDays);
-
   banner.innerHTML = `
     <div class="streak-banner">
       <span class="streak-item streak-item--current">
-        🔥 <strong>${currentLabel}</strong> <span class="streak-sub">current streak</span>
+        🔥 <strong>${formatStreakDuration(info.currentMs, info.currentDays)}</strong>
+        <span class="streak-sub">current streak</span>
       </span>
       ${showLongest ? `
       <span class="streak-divider">|</span>
       <span class="streak-item streak-item--longest">
-        🏆 <strong>${longestLabel}</strong> <span class="streak-sub">longest</span>
+        🏆 <strong>${formatStreakDuration(info.longestMs, info.longestDays)}</strong>
+        <span class="streak-sub">longest</span>
       </span>` : ""}
     </div>
   `;
 }
+
+// ── Punishment banner ─────────────────────────────────────────────────────────
+
+function renderPunishmentBanner(allChanges: Parameters<typeof calculateStreaks>[0], locks: ChasterLock[] | null) {
+  const banner = document.getElementById("punishment-banner");
+  if (!banner) return;
+
+  const punishmentMs = getPunishmentMs();
+  if (punishmentMs <= 0) { banner.innerHTML = ""; return; }
+
+  const thresholdMs = getStreakBreakHours() * 3_600_000;
+  const report = calculatePunishment(allChanges, thresholdMs, punishmentMs, locks);
+  if (report.totalOwedMs <= 0) { banner.innerHTML = ""; return; }
+
+  const cleared = report.remainingMs <= 0;
+  const servedInfo = report.chasterConnected
+    ? `<span class="punishment-served">${formatMs(report.totalServedMs)} served in Chaster</span>`
+    : `<span class="punishment-served muted">Connect Chaster to track time served</span>`;
+
+  banner.innerHTML = `
+    <div class="punishment-banner${cleared ? " punishment-banner--cleared" : ""}">
+      <span class="punishment-icon">${cleared ? "✅" : "⚠️"}</span>
+      <div class="punishment-body">
+        ${cleared
+          ? `<strong>Punishment cleared!</strong> ${formatMs(report.totalOwedMs)} served.`
+          : `<strong>${formatMs(report.remainingMs)} outstanding</strong> of ${formatMs(report.totalOwedMs)} total`}
+        ${!cleared ? servedInfo : ""}
+      </div>
+    </div>
+  `;
+}
+
+// ── Lock timeline (right side) ────────────────────────────────────────────────
+
+function renderLockTimeline(locks: ChasterLock[] | null) {
+  const container = document.getElementById("lock-timeline");
+  if (!container) return;
+
+  if (!locks) { container.innerHTML = ""; return; }
+
+  if (locks.length === 0) {
+    container.innerHTML = `<div class="lock-tl-empty">🔓 No lock sessions</div>`;
+    return;
+  }
+
+  const sorted = [...locks].sort((a, b) => lockStartMs(b) - lockStartMs(a));
+  const timeline = document.createElement("div");
+  timeline.className = "lock-timeline";
+
+  for (const lock of sorted) {
+    const item = document.createElement("div");
+    item.className = "lock-tl-item";
+
+    const dot = document.createElement("span");
+    dot.className = `lock-tl-dot${lock.status === "locked" ? " lock-tl-dot--active" : ""}`;
+    item.appendChild(dot);
+
+    const card = document.createElement("article");
+    card.className = `lock-card${lock.status === "locked" ? " lock-card--active" : ""}`;
+    const durationMs = lockEndMs(lock) - lockStartMs(lock);
+    card.innerHTML = `
+      <div class="lock-card-head">
+        <span class="lock-icon">${lock.status === "locked" ? "🔒" : "🔓"}</span>
+        <span class="lock-title">${escapeHtml(lock.title || "Lock session")}</span>
+        ${lock.status === "locked" ? `<span class="lock-badge">Active</span>` : ""}
+      </div>
+      <div class="lock-card-meta">
+        <span class="lock-date">${formatLockDate(new Date(lock.startDate))}</span>
+        <span class="lock-dur">${formatMs(durationMs)}${lock.status === "locked" ? " and counting" : ""}</span>
+      </div>
+    `;
+    item.appendChild(card);
+    timeline.appendChild(item);
+  }
+
+  container.replaceChildren(timeline);
+}
+
+// ── Feed loader ───────────────────────────────────────────────────────────────
 
 async function loadFeed() {
   const status = document.getElementById("status");
@@ -112,25 +212,36 @@ async function loadFeed() {
   status.textContent = "Loading…";
 
   try {
-    const [page, allChanges] = await Promise.all([
+    const [page, allChanges, locks] = await Promise.all([
       fetchChanges({ size: getDisplayCount() }),
       fetchAllChanges(),
+      loadChasterTokens()
+        ? fetchAllLocks().catch(() => null as ChasterLock[] | null)
+        : Promise.resolve(null as ChasterLock[] | null),
     ]);
+
     status.textContent = `${page.count} of ${page.totalCount} changes`;
     renderStreakBanner(allChanges);
-    await renderFeed(feed, page.data);
+    renderPunishmentBanner(allChanges, locks);
+    renderLockTimeline(locks);
+
+    const thresholdMs = getStreakBreakHours() * 3_600_000;
+    await renderFeed(feed, page.data, {
+      punishmentPerInfractionMs: getPunishmentMs() > 0 ? getPunishmentMs() : undefined,
+      streakBreakThresholdMs: thresholdMs,
+    });
   } catch (err) {
-    if (err instanceof AuthRequiredError) {
-      renderLogin();
-      return;
-    }
+    if (err instanceof AuthRequiredError) { renderLogin(); return; }
     status.classList.add("error");
     status.textContent = err instanceof Error ? err.message : String(err);
   }
 }
 
+// ── Admin panel ───────────────────────────────────────────────────────────────
+
 function renderAdmin() {
   const showLongest = getShowLongestStreak();
+  const chasterConnected = !!loadChasterTokens();
 
   app.innerHTML = `
     <header class="topbar topbar--admin">
@@ -141,6 +252,7 @@ function renderAdmin() {
     </header>
 
     <section class="admin-grid">
+
       <div class="admin-card">
         <div class="admin-card-icon">🔄</div>
         <div class="admin-card-body">
@@ -153,9 +265,22 @@ function renderAdmin() {
       <div class="admin-card">
         <div class="admin-card-icon">🔑</div>
         <div class="admin-card-body">
-          <h2>Account</h2>
+          <h2>DiapStash account</h2>
           <p>Sign out of your DiapStash account.</p>
           <button id="logout-btn" class="danger">Sign out</button>
+        </div>
+      </div>
+
+      <div class="admin-card">
+        <div class="admin-card-icon">🔒</div>
+        <div class="admin-card-body">
+          <h2>Chaster</h2>
+          <p>${chasterConnected
+            ? "Connected — lock sessions sync to the panel."
+            : "Connect your Chaster account to track lock time and punishments."}</p>
+          ${chasterConnected
+            ? `<button id="chaster-disconnect-btn" class="danger">Disconnect Chaster</button>`
+            : `<button id="chaster-connect-btn" class="primary">Connect Chaster</button>`}
         </div>
       </div>
 
@@ -200,6 +325,25 @@ function renderAdmin() {
         </div>
       </div>
 
+      <div class="admin-card">
+        <div class="admin-card-icon">⚠️</div>
+        <div class="admin-card-body">
+          <h2>Punishment</h2>
+          <p>Time added to Chaster for each streak break. Stacks if not served before the next break.</p>
+          <div class="setting-row">
+            <label class="setting-label" for="punishment-value">Per streak break</label>
+            <div class="setting-control">
+              <input id="punishment-value" type="number" min="0" max="365" step="1" class="setting-input" value="${getPunishmentValue()}" />
+              <select id="punishment-unit" class="setting-select">
+                <option value="hours" ${getPunishmentUnit() === "hours" ? "selected" : ""}>hours</option>
+                <option value="days" ${getPunishmentUnit() === "days" ? "selected" : ""}>days</option>
+              </select>
+              <button id="save-punishment" class="primary">Save</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div class="admin-card admin-card--placeholder">
         <div class="admin-card-icon">🔔</div>
         <div class="admin-card-body">
@@ -207,21 +351,20 @@ function renderAdmin() {
           <p>Coming soon — set up alerts and reminders.</p>
         </div>
       </div>
+
     </section>
   `;
 
   app.querySelector<HTMLButtonElement>("#refresh-btn")!.addEventListener("click", async () => {
     const btn = app.querySelector<HTMLButtonElement>("#refresh-btn")!;
-    btn.disabled = true;
-    btn.textContent = "Refreshing…";
+    btn.disabled = true; btn.textContent = "Refreshing…";
     try {
       await fetchChanges({ size: getDisplayCount() });
       btn.textContent = "Done!";
-      setTimeout(() => { btn.textContent = "Refresh now"; btn.disabled = false; }, 1500);
     } catch {
       btn.textContent = "Error";
-      setTimeout(() => { btn.textContent = "Refresh now"; btn.disabled = false; }, 1500);
     }
+    setTimeout(() => { btn.textContent = "Refresh now"; btn.disabled = false; }, 1500);
   });
 
   app.querySelector<HTMLButtonElement>("#logout-btn")!.addEventListener("click", () => {
@@ -230,10 +373,18 @@ function renderAdmin() {
     renderLogin();
   });
 
+  app.querySelector<HTMLButtonElement>("#chaster-connect-btn")?.addEventListener("click", () => {
+    startChasterLogin().catch(console.error);
+  });
+
+  app.querySelector<HTMLButtonElement>("#chaster-disconnect-btn")?.addEventListener("click", () => {
+    clearChasterTokens();
+    renderAdmin();
+  });
+
   const saveDisplayBtn = app.querySelector<HTMLButtonElement>("#save-display-count")!;
   saveDisplayBtn.addEventListener("click", () => {
-    const input = app.querySelector<HTMLInputElement>("#display-count")!;
-    const n = parseInt(input.value, 10);
+    const n = parseInt(app.querySelector<HTMLInputElement>("#display-count")!.value, 10);
     if (!Number.isFinite(n) || n < 1) return;
     setDisplayCount(n);
     saveDisplayBtn.textContent = "Saved!";
@@ -242,11 +393,9 @@ function renderAdmin() {
 
   const saveStreakBtn = app.querySelector<HTMLButtonElement>("#save-streak-break")!;
   saveStreakBtn.addEventListener("click", () => {
-    const valueInput = app.querySelector<HTMLInputElement>("#streak-break-value")!;
-    const unitSelect = app.querySelector<HTMLSelectElement>("#streak-break-unit")!;
-    const n = parseFloat(valueInput.value);
+    const n = parseFloat(app.querySelector<HTMLInputElement>("#streak-break-value")!.value);
+    const unit = app.querySelector<HTMLSelectElement>("#streak-break-unit")!.value === "days" ? "days" : "hours";
     if (!Number.isFinite(n) || n < 0) return;
-    const unit = unitSelect.value === "days" ? "days" : "hours";
     setStreakBreak(n, unit);
     saveStreakBtn.textContent = "Saved!";
     setTimeout(() => { saveStreakBtn.textContent = "Save"; }, 1500);
@@ -255,7 +404,19 @@ function renderAdmin() {
   app.querySelector<HTMLInputElement>("#show-longest-streak")!.addEventListener("change", (e) => {
     setShowLongestStreak((e.target as HTMLInputElement).checked);
   });
+
+  const savePunishmentBtn = app.querySelector<HTMLButtonElement>("#save-punishment")!;
+  savePunishmentBtn.addEventListener("click", () => {
+    const n = parseFloat(app.querySelector<HTMLInputElement>("#punishment-value")!.value);
+    const unit = app.querySelector<HTMLSelectElement>("#punishment-unit")!.value === "days" ? "days" : "hours";
+    if (!Number.isFinite(n) || n < 0) return;
+    setPunishment(n, unit);
+    savePunishmentBtn.textContent = "Saved!";
+    setTimeout(() => { savePunishmentBtn.textContent = "Save"; }, 1500);
+  });
 }
+
+// ── Error screen ──────────────────────────────────────────────────────────────
 
 function renderError(err: unknown) {
   app.innerHTML = `
@@ -269,6 +430,34 @@ function renderError(err: unknown) {
     clearTokens();
     location.assign("/");
   });
+}
+
+// ── Utilities ─────────────────────────────────────────────────────────────────
+
+function formatMs(ms: number): string {
+  if (ms <= 0) return "0h";
+  const hours = Math.floor(ms / 3_600_000);
+  const days = Math.floor(hours / 24);
+  if (days >= 1) {
+    const rem = hours % 24;
+    return rem > 0 ? `${days}d ${rem}h` : `${days}d`;
+  }
+  return `${hours}h`;
+}
+
+function formatLockDate(d: Date): string {
+  const now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  return new Intl.DateTimeFormat(undefined, sameDay
+    ? { hour: "2-digit", minute: "2-digit" }
+    : { month: "short", day: "numeric", year: d.getFullYear() !== now.getFullYear() ? "numeric" : undefined }
+  ).format(d);
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, c =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] ?? c)
+  );
 }
 
 void boot();
