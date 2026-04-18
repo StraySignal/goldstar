@@ -114,7 +114,7 @@ function renderNoDiaperItem(ms: number, ongoing = false): HTMLElement {
   const card = document.createElement("article");
   card.className = `entry entry--none${ongoing ? " entry--ongoing" : ""}`;
   const durLabel = ongoing ? `${formatDuration(ms)} and counting` : formatDuration(ms);
-  card.innerHTML = `<span class="no-diaper-label">no diaper</span><span class="no-diaper-dur">${durLabel}</span>`;
+  card.innerHTML = `<span class="no-diaper-label">😢 Taking a break!</span><span class="no-diaper-dur">${durLabel}</span>`;
   item.appendChild(card);
 
   return item;
@@ -161,7 +161,7 @@ function renderEntry(c: Change, typeMap: Map<number, TypeRef | null>, _isLast: b
   if (diapers.length === 0) {
     const empty = document.createElement("div");
     empty.className = "diaper diaper--none";
-    empty.textContent = "no diaper";
+    empty.textContent = "Taking a break!";
     body.appendChild(empty);
   } else {
     body.appendChild(renderDiapers(diapers, typeMap));
