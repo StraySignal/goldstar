@@ -99,6 +99,19 @@ export async function fetchChanges(opts: { size?: number; page?: number } = {}):
   return res.json();
 }
 
+export async function fetchAllChanges(): Promise<Change[]> {
+  const PAGE_SIZE = 100;
+  const all: Change[] = [];
+  let page = 0;
+  while (true) {
+    const result = await fetchChanges({ size: PAGE_SIZE, page });
+    all.push(...result.data);
+    if (all.length >= result.totalCount || result.data.length < PAGE_SIZE) break;
+    page++;
+  }
+  return all;
+}
+
 const typeCache = new Map<number, TypeRef | null>();
 
 export async function resolveType(id: number): Promise<TypeRef | null> {
