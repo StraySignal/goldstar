@@ -434,18 +434,20 @@ function renderAdmin() {
           <h2>Lock</h2>
           <p>The panel will add or remove time from this Chaster lock based on your rules below.</p>
           ${targetLockId
-            ? `<p class="muted" style="font-size:0.8em">Lock ID: <code>${escapeHtml(targetLockId)}</code></p>
+            ? `<p class="muted" style="font-size:0.8em">Active lock: <code>${escapeHtml(targetLockId)}</code></p>
                <div style="display:flex;gap:8px;flex-wrap:wrap">
-                 <button id="create-lock-btn" class="primary">Create new lock</button>
+                 <button id="load-locks-btn" class="primary">Change lock</button>
                  <button id="clear-lock-btn" class="danger">Clear lock ID</button>
                </div>`
-            : `<p class="muted">No lock selected. Create one or paste an existing lock ID below.</p>
+            : `<p class="muted">Select one of your active Chaster locks, or paste an ID manually.</p>
                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-                 <button id="create-lock-btn" class="primary">Create new lock</button>
-                 <span class="muted">or</span>
-                 <input id="lock-id-input" type="text" class="setting-input" placeholder="Lock ID" style="flex:1;min-width:140px" />
-                 <button id="save-lock-id-btn" class="primary">Use this</button>
+                 <button id="load-locks-btn" class="primary">Load my locks</button>
                </div>`}
+          <div id="lock-picker" style="display:none;margin-top:8px"></div>
+          ${!targetLockId ? `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
+            <input id="lock-id-input" type="text" class="setting-input" placeholder="or paste a lock ID" style="flex:1;min-width:140px" />
+            <button id="save-lock-id-btn" class="primary">Use this ID</button>
+          </div>` : ""}
           <p id="lock-status" class="muted" style="font-size:0.8em;margin-top:8px"></p>
         </div>
       </div>
@@ -747,21 +749,39 @@ function renderAdmin() {
     renderAdmin();
   });
 
-  // ── Chaster: lock ──
-  app.querySelector<HTMLButtonElement>("#create-lock-btn")?.addEventListener("click", async () => {
-    const btn    = app.querySelector<HTMLButtonElement>("#create-lock-btn")!;
+  // ── Chaster: lock picker ──
+  app.querySelector<HTMLButtonElement>("#load-locks-btn")?.addEventListener("click", async () => {
+    const btn    = app.querySelector<HTMLButtonElement>("#load-locks-btn")!;
     const status = app.querySelector<HTMLElement>("#lock-status")!;
-    btn.disabled = true; btn.textContent = "Creating…";
+    const picker = app.querySelector<HTMLElement>("#lock-picker")!;
+    btn.disabled = true; btn.textContent = "Loading…";
     try {
-      const { createDstashLock } = await import("./chaster");
-      const id = await createDstashLock();
-      setTargetLockId(id);
-      status.textContent = `Lock created: ${id}`;
-      flash(btn, "Done!");
-      setTimeout(() => renderAdmin(), 1500);
+      const { fetchAllLocks } = await import("./chaster");
+      const locks = (await fetchAllLocks()).filter(l => l.status === "locked");
+      if (locks.length === 0) {
+        status.textContent = "No active locks found on your Chaster account.";
+        btn.disabled = false; btn.textContent = "Load my locks";
+        return;
+      }
+      picker.style.display = "block";
+      picker.innerHTML = `
+        <select id="lock-select" class="setting-select" style="flex:1;min-width:180px">
+          <option value="">— choose a lock —</option>
+          ${locks.map(l => `<option value="${escapeHtml(l._id)}">${escapeHtml(l.title || l._id)}</option>`).join("")}
+        </select>
+        <button id="pick-lock-btn" class="primary" style="margin-left:8px">Select</button>
+      `;
+      picker.querySelector<HTMLButtonElement>("#pick-lock-btn")!.addEventListener("click", () => {
+        const sel = picker.querySelector<HTMLSelectElement>("#lock-select")!;
+        const id  = sel.value;
+        if (!id) return;
+        setTargetLockId(id);
+        renderAdmin();
+      });
+      btn.disabled = false; btn.textContent = "Refresh";
     } catch (err) {
       status.textContent = String(err);
-      btn.disabled = false; btn.textContent = "Create new lock";
+      btn.disabled = false; btn.textContent = "Load my locks";
     }
   });
 
