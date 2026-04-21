@@ -11,7 +11,7 @@ Client-side SPA (vanilla TypeScript + Vite), OAuth 2.0 + PKCE — no backend, no
 - **Wearing streak tracker** — current and longest streak with configurable break threshold
 - **Punishment system** — configurable time penalty per streak break, stacks if not served before the next break
 - **Chaster integration** — syncs lock sessions to show a timeline alongside the feed; tracks time served against punishment owed
-- **Admin panel** — all settings in one place, accessible on a separate port so it can be kept off the public web
+- **Admin panel** — settings at `/admin`, protectable via Cloudflare Access
 
 ---
 
@@ -23,8 +23,8 @@ Client-side SPA (vanilla TypeScript + Vite), OAuth 2.0 + PKCE — no backend, no
    | Field | Value |
    |---|---|
    | Application type | `Javascript Web App` (PKCE — no client secret) |
-   | Redirect URL | `http://localhost:5173/` (dev) or `https://your-server-ip/` (production) |
-   | Allowed Origin | `http://localhost:5173` (dev) or `https://your-server-ip` (production) |
+   | Redirect URL | `http://localhost:5173/` (dev) or `https://your-domain.com/` (production) |
+   | Allowed Origin | `http://localhost:5173` (dev) or `https://your-domain.com` (production) |
    | Scopes | `cloud-sync.history`, `cloud-sync.types`, `offline_access` |
 
 3. Copy the **Client ID** — you'll need it in the next step.
@@ -40,7 +40,7 @@ Chaster integration enables the lock timeline and punishment tracking. Skip this
 
    | Field | Value |
    |---|---|
-   | Redirect URL | `http://localhost:5173/` (dev) or `https://your-server-ip/` (production) |
+   | Redirect URL | `http://localhost:5173/` (dev) or `https://your-domain.com/` (production) |
    | Scopes | `locks`, `profile` |
 
 3. Copy the **Client ID**.
@@ -81,23 +81,20 @@ Build and run the production server:
 
 ```sh
 npm run build
-npm run serve
+npm run serve        # default port 3000, override with PORT=xxxx
 ```
 
-This starts two HTTP listeners:
+A single HTTP server serves the full app including `/admin`. TLS is required for OAuth — put a reverse proxy (Cloudflare Tunnel, nginx + cert, Caddy) in front of it.
 
-| Port | Access |
-|---|---|
-| `5173` | Public — serves the panel, `/admin` returns 404 |
-| `5174` | Admin — full access including settings |
+### Protecting the admin panel
 
-**Important:** browsers block `crypto.subtle` (required for OAuth) over plain HTTP on non-localhost origins. Put a TLS-terminating reverse proxy (nginx, Caddy, Traefik) in front of port `5173` so the panel is served over HTTPS. The install script below handles this automatically.
+The recommended approach is **Cloudflare Access path protection**:
 
-Ports can be overridden with environment variables:
+1. Route your domain through a Cloudflare Tunnel to `http://localhost:3000`
+2. In **Zero Trust → Access → Applications**, create an application scoped to `your-domain.com/admin*`
+3. Add a policy (e.g. email OTP, or your identity provider)
 
-```sh
-PUBLIC_PORT=80 ADMIN_PORT=8080 npm run serve
-```
+This keeps the public feed open while requiring auth for `/admin` — all on the same domain, so tokens and settings are shared between the two views.
 
 ---
 
@@ -111,16 +108,15 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/StraySignal/dstash-panel
 
 The installer will:
 
-- Install Node.js 20 LTS, git, nginx, and dependencies via apt
-- Generate a self-signed TLS certificate and configure nginx as an HTTPS reverse proxy on port 443
+- Install Node.js 20 LTS, git, and dependencies via apt
 - Clone the repo to `/opt/dstash-panel`
-- Prompt for your OAuth client IDs (with the exact HTTPS redirect URL to register)
+- Prompt for your OAuth client IDs
 - Build the app
-- Install and start a `systemd` service (`dstash-panel`)
+- Install and start a `systemd` service (`dstash-panel`) on port 3000
 - Add a login status banner showing whether the service is running
 - Install a `dstash-update` command for pulling future updates
 
-Your browser will show a certificate warning the first time — click **Advanced → Proceed**. This is expected with a self-signed cert. If you have a domain, you can replace the cert with one from Let's Encrypt after install.
+Point your Cloudflare Tunnel at `http://container-ip:3000` and set up Cloudflare Access for `/admin*` as described above.
 
 **To update after install:**
 
@@ -144,5 +140,5 @@ This stops the service, pulls the latest from `develop`, rebuilds, and restarts.
 | `src/settings.ts` | Settings read/write (localStorage) |
 | `src/streak.ts` | Streak calculation |
 | `src/punishment.ts` | Punishment calculation |
-| `server.js` | Dual-port production HTTP server |
+| `server.js` | Production HTTP server |
 | `install.sh` | Server installer script |
