@@ -93,3 +93,159 @@ export function getSyncIntervalMinutes(): number {
 export function setSyncIntervalMinutes(n: number): void {
   localStorage.setItem(SYNC_INTERVAL_KEY, String(n));
 }
+
+// ── Chaster integration toggle ────────────────────────────────────────────────
+
+const CHASTER_ENABLED_KEY = "dstash:chasterEnabled";
+
+export function getChasterEnabled(): boolean {
+  const v = localStorage.getItem(CHASTER_ENABLED_KEY);
+  return v !== "false";
+}
+export function setChasterEnabled(v: boolean): void {
+  localStorage.setItem(CHASTER_ENABLED_KEY, String(v));
+}
+
+// ── Lookback / tracking start date ────────────────────────────────────────────
+
+const LOOKBACK_START_KEY = "dstash:lookbackStart";
+
+export function getLookbackStart(): number | null {
+  const v = localStorage.getItem(LOOKBACK_START_KEY);
+  const n = v ? parseInt(v, 10) : null;
+  return n && Number.isFinite(n) ? n : null;
+}
+export function setLookbackStart(ms: number): void {
+  localStorage.setItem(LOOKBACK_START_KEY, String(ms));
+}
+export function clearLookbackStart(): void {
+  localStorage.removeItem(LOOKBACK_START_KEY);
+}
+
+// ── Target Chaster lock ───────────────────────────────────────────────────────
+
+const TARGET_LOCK_ID_KEY = "dstash:targetLockId";
+
+export function getTargetLockId(): string | null {
+  return localStorage.getItem(TARGET_LOCK_ID_KEY);
+}
+export function setTargetLockId(id: string): void {
+  localStorage.setItem(TARGET_LOCK_ID_KEY, id);
+}
+export function clearTargetLockId(): void {
+  localStorage.removeItem(TARGET_LOCK_ID_KEY);
+}
+
+// ── Overnight windows ─────────────────────────────────────────────────────────
+
+const OVERNIGHT_WEEKDAY_START_KEY = "dstash:overnightWeekdayStart";
+const OVERNIGHT_WEEKDAY_END_KEY   = "dstash:overnightWeekdayEnd";
+const OVERNIGHT_WEEKEND_START_KEY = "dstash:overnightWeekendStart";
+const OVERNIGHT_WEEKEND_END_KEY   = "dstash:overnightWeekendEnd";
+
+export function getOvernightWeekdayStart(): string { return localStorage.getItem(OVERNIGHT_WEEKDAY_START_KEY) ?? "22:00"; }
+export function getOvernightWeekdayEnd():   string { return localStorage.getItem(OVERNIGHT_WEEKDAY_END_KEY)   ?? "06:00"; }
+export function getOvernightWeekendStart(): string { return localStorage.getItem(OVERNIGHT_WEEKEND_START_KEY) ?? "01:00"; }
+export function getOvernightWeekendEnd():   string { return localStorage.getItem(OVERNIGHT_WEEKEND_END_KEY)   ?? "09:00"; }
+export function setOvernightWeekdayStart(v: string): void { localStorage.setItem(OVERNIGHT_WEEKDAY_START_KEY, v); }
+export function setOvernightWeekdayEnd(v: string):   void { localStorage.setItem(OVERNIGHT_WEEKDAY_END_KEY, v); }
+export function setOvernightWeekendStart(v: string): void { localStorage.setItem(OVERNIGHT_WEEKEND_START_KEY, v); }
+export function setOvernightWeekendEnd(v: string):   void { localStorage.setItem(OVERNIGHT_WEEKEND_END_KEY, v); }
+
+// ── Overnight reward ──────────────────────────────────────────────────────────
+
+const OVERNIGHT_REWARD_ENABLED_KEY = "dstash:overnightRewardEnabled";
+const OVERNIGHT_REWARD_HOURS_KEY   = "dstash:overnightRewardHours";
+
+export function getOvernightRewardEnabled(): boolean { return localStorage.getItem(OVERNIGHT_REWARD_ENABLED_KEY) === "true"; }
+export function setOvernightRewardEnabled(v: boolean): void { localStorage.setItem(OVERNIGHT_REWARD_ENABLED_KEY, String(v)); }
+export function getOvernightRewardHours(): number {
+  const n = parseFloat(localStorage.getItem(OVERNIGHT_REWARD_HOURS_KEY) ?? "");
+  return Number.isFinite(n) && n >= 0 ? n : 1;
+}
+export function setOvernightRewardHours(n: number): void { localStorage.setItem(OVERNIGHT_REWARD_HOURS_KEY, String(n)); }
+
+// ── Overnight punishment ──────────────────────────────────────────────────────
+
+const OVERNIGHT_PUNISHMENT_ENABLED_KEY = "dstash:overnightPunishmentEnabled";
+const OVERNIGHT_PUNISHMENT_HOURS_KEY   = "dstash:overnightPunishmentHours";
+
+export function getOvernightPunishmentEnabled(): boolean { return localStorage.getItem(OVERNIGHT_PUNISHMENT_ENABLED_KEY) === "true"; }
+export function setOvernightPunishmentEnabled(v: boolean): void { localStorage.setItem(OVERNIGHT_PUNISHMENT_ENABLED_KEY, String(v)); }
+export function getOvernightPunishmentHours(): number {
+  const n = parseFloat(localStorage.getItem(OVERNIGHT_PUNISHMENT_HOURS_KEY) ?? "");
+  return Number.isFinite(n) && n >= 0 ? n : 2;
+}
+export function setOvernightPunishmentHours(n: number): void { localStorage.setItem(OVERNIGHT_PUNISHMENT_HOURS_KEY, String(n)); }
+
+// ── Consecutive streak day reward ─────────────────────────────────────────────
+
+const STREAK_REWARD_ENABLED_KEY = "dstash:streakRewardEnabled";
+const STREAK_REWARD_DAYS_KEY    = "dstash:streakRewardDays";
+const STREAK_REWARD_HOURS_KEY   = "dstash:streakRewardHours";
+
+export function getStreakRewardEnabled(): boolean { return localStorage.getItem(STREAK_REWARD_ENABLED_KEY) === "true"; }
+export function setStreakRewardEnabled(v: boolean): void { localStorage.setItem(STREAK_REWARD_ENABLED_KEY, String(v)); }
+export function getStreakRewardDays(): number {
+  const n = parseInt(localStorage.getItem(STREAK_REWARD_DAYS_KEY) ?? "", 10);
+  return Number.isFinite(n) && n >= 1 ? n : 7;
+}
+export function setStreakRewardDays(n: number): void { localStorage.setItem(STREAK_REWARD_DAYS_KEY, String(n)); }
+export function getStreakRewardHours(): number {
+  const n = parseFloat(localStorage.getItem(STREAK_REWARD_HOURS_KEY) ?? "");
+  return Number.isFinite(n) && n >= 0 ? n : 1;
+}
+export function setStreakRewardHours(n: number): void { localStorage.setItem(STREAK_REWARD_HOURS_KEY, String(n)); }
+
+// ── Milestone day off ─────────────────────────────────────────────────────────
+
+const MILESTONE_ENABLED_KEY               = "dstash:milestoneEnabled";
+const MILESTONE_DAYS_KEY                  = "dstash:milestoneDays";
+const MILESTONE_WINDOW_HOURS_KEY          = "dstash:milestoneWindowHours";
+const MILESTONE_MISS_PUNISHMENT_HOURS_KEY = "dstash:milestoneMissPunishmentHours";
+
+export function getMilestoneEnabled(): boolean { return localStorage.getItem(MILESTONE_ENABLED_KEY) === "true"; }
+export function setMilestoneEnabled(v: boolean): void { localStorage.setItem(MILESTONE_ENABLED_KEY, String(v)); }
+export function getMilestoneDays(): number {
+  const n = parseInt(localStorage.getItem(MILESTONE_DAYS_KEY) ?? "", 10);
+  return Number.isFinite(n) && n >= 1 ? n : 30;
+}
+export function setMilestoneDays(n: number): void { localStorage.setItem(MILESTONE_DAYS_KEY, String(n)); }
+export function getMilestoneWindowHours(): number {
+  const n = parseFloat(localStorage.getItem(MILESTONE_WINDOW_HOURS_KEY) ?? "");
+  return Number.isFinite(n) && n >= 0 ? n : 24;
+}
+export function setMilestoneWindowHours(n: number): void { localStorage.setItem(MILESTONE_WINDOW_HOURS_KEY, String(n)); }
+export function getMilestoneMissPunishmentHours(): number {
+  const n = parseFloat(localStorage.getItem(MILESTONE_MISS_PUNISHMENT_HOURS_KEY) ?? "");
+  return Number.isFinite(n) && n >= 0 ? n : 48;
+}
+export function setMilestoneMissPunishmentHours(n: number): void { localStorage.setItem(MILESTONE_MISS_PUNISHMENT_HOURS_KEY, String(n)); }
+
+// ── Vacation mode ─────────────────────────────────────────────────────────────
+
+const VACATION_START_KEY = "dstash:vacationStart";
+const VACATION_END_KEY   = "dstash:vacationEnd";
+
+export function getVacationStart(): number | null {
+  const n = parseInt(localStorage.getItem(VACATION_START_KEY) ?? "", 10);
+  return Number.isFinite(n) ? n : null;
+}
+export function getVacationEnd(): number | null {
+  const n = parseInt(localStorage.getItem(VACATION_END_KEY) ?? "", 10);
+  return Number.isFinite(n) ? n : null;
+}
+export function setVacation(start: number, end: number): void {
+  localStorage.setItem(VACATION_START_KEY, String(start));
+  localStorage.setItem(VACATION_END_KEY, String(end));
+}
+export function clearVacation(): void {
+  localStorage.removeItem(VACATION_START_KEY);
+  localStorage.removeItem(VACATION_END_KEY);
+}
+export function isInVacation(atMs = Date.now()): boolean {
+  const start = getVacationStart();
+  const end   = getVacationEnd();
+  if (!start || !end) return false;
+  return atMs >= start && atMs <= end;
+}

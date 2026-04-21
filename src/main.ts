@@ -8,6 +8,20 @@ import {
   getPunishmentValue, getPunishmentUnit, setPunishment, getPunishmentMs,
   getShowLongestStreak, setShowLongestStreak,
   getSyncIntervalMinutes, setSyncIntervalMinutes,
+  getChasterEnabled, setChasterEnabled,
+  getLookbackStart, setLookbackStart, clearLookbackStart,
+  getTargetLockId, setTargetLockId, clearTargetLockId,
+  getOvernightWeekdayStart, getOvernightWeekdayEnd, setOvernightWeekdayStart, setOvernightWeekdayEnd,
+  getOvernightWeekendStart, getOvernightWeekendEnd, setOvernightWeekendStart, setOvernightWeekendEnd,
+  getOvernightRewardEnabled, setOvernightRewardEnabled, getOvernightRewardHours, setOvernightRewardHours,
+  getOvernightPunishmentEnabled, setOvernightPunishmentEnabled,
+  getOvernightPunishmentHours, setOvernightPunishmentHours,
+  getStreakRewardEnabled, setStreakRewardEnabled, getStreakRewardDays, setStreakRewardDays,
+  getStreakRewardHours, setStreakRewardHours,
+  getMilestoneEnabled, setMilestoneEnabled, getMilestoneDays, setMilestoneDays,
+  getMilestoneWindowHours, setMilestoneWindowHours,
+  getMilestoneMissPunishmentHours, setMilestoneMissPunishmentHours,
+  getVacationStart, getVacationEnd, setVacation, clearVacation, isInVacation,
 } from "./settings";
 import { calculateStreaks, formatStreakDuration } from "./streak";
 import {
@@ -17,6 +31,7 @@ import {
   type ChasterLock,
 } from "./chaster";
 import { calculatePunishment } from "./punishment";
+import { syncEvents, loadEventLog, clearEventLog, formatEventDelta } from "./events";
 
 const app = document.getElementById("app")!;
 
@@ -29,11 +44,14 @@ function startSyncTimer() {
   const ms = getSyncIntervalMinutes() * 60_000;
   syncTimer = setInterval(async () => {
     try {
-      await fetchAllChanges();
+      const all = await fetchAllChanges();
+      if (getChasterEnabled() && loadChasterTokens()) {
+        await syncEvents(all).catch(console.error);
+      }
       if (location.pathname !== "/admin") void loadFeed();
     } catch { /* silent background error */ }
   }, ms);
-};
+}
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
 
@@ -45,7 +63,6 @@ async function boot() {
     return;
   }
 
-  // Chaster is optional — handle its callback silently
   try {
     await handleChasterCallback();
   } catch (err) {
@@ -173,7 +190,7 @@ function renderLockTimeline(locks: ChasterLock[] | null) {
   const container = document.getElementById("lock-timeline");
   if (!container) return;
 
-  if (!locks) { container.innerHTML = ""; return; }
+  if (!locks || !getChasterEnabled()) { container.innerHTML = ""; return; }
 
   if (locks.length === 0) {
     container.innerHTML = `<div class="lock-tl-empty">🔓 No lock sessions</div>`;
@@ -217,40 +234,49 @@ function renderLockTimeline(locks: ChasterLock[] | null) {
 
 async function loadFeed() {
   const status = document.getElementById("status");
-  const feed = document.getElementById("feed");
+  const feed   = document.getElementById("feed");
   if (!status || !feed) return;
 
   status.classList.remove("error");
 
   try {
-    // Use cache; only hit the API on first-ever load when cache is empty
     let allChanges = getCachedChanges();
     if (!allChanges) {
       status.textContent = "Fetching history for the first time…";
       allChanges = await fetchAllChanges();
     }
 
-    const displayCount = getDisplayCount();
-    const displayData = allChanges.slice(0, displayCount);
-
-    const locks = loadChasterTokens()
+    const chasterOn = getChasterEnabled() && !!loadChasterTokens();
+    const locks = chasterOn
       ? await fetchAllLocks().catch(() => null as ChasterLock[] | null)
       : null;
 
-    const syncedAt = getChangeCacheSyncedAt();
+    const syncedAt  = getChangeCacheSyncedAt();
     const syncedStr = syncedAt
       ? new Intl.DateTimeFormat(undefined, { timeStyle: "short" }).format(new Date(syncedAt))
       : "never";
+
+    const displayCount = getDisplayCount();
+    const displayData  = allChanges.slice(0, displayCount);
+
     status.textContent = `${displayData.length} of ${allChanges.length} changes · synced ${syncedStr}`;
 
     renderStreakBanner(allChanges);
     renderPunishmentBanner(allChanges, locks);
     renderLockTimeline(locks);
 
+    // Load event log and filter to events within the displayed time range
+    const eventLog = loadEventLog();
+    const oldestDisplayMs = displayData.length > 0 && displayData[displayData.length - 1].startTime
+      ? new Date(displayData[displayData.length - 1].startTime!).getTime()
+      : 0;
+    const displayEvents = eventLog.filter(e => e.triggeredAt >= oldestDisplayMs - 86_400_000 * 7);
+
     const thresholdMs = getStreakBreakHours() * 3_600_000;
     await renderFeed(feed, displayData, {
       punishmentPerInfractionMs: getPunishmentMs() > 0 ? getPunishmentMs() : undefined,
       streakBreakThresholdMs: thresholdMs,
+      events: displayEvents,
     });
   } catch (err) {
     if (err instanceof AuthRequiredError) {
@@ -271,8 +297,24 @@ async function loadFeed() {
 // ── Admin panel ───────────────────────────────────────────────────────────────
 
 function renderAdmin() {
-  const showLongest = getShowLongestStreak();
+  const chasterOn       = getChasterEnabled();
   const chasterConnected = !!loadChasterTokens();
+  const showLongest     = getShowLongestStreak();
+  const lookback        = getLookbackStart();
+  const vacStart        = getVacationStart();
+  const vacEnd          = getVacationEnd();
+  const targetLockId    = getTargetLockId();
+  const nowInVacation   = isInVacation();
+
+  const lookbackVal = lookback
+    ? new Date(lookback).toISOString().slice(0, 10)
+    : "";
+  const vacStartVal = vacStart
+    ? new Date(vacStart).toISOString().slice(0, 16)
+    : "";
+  const vacEndVal = vacEnd
+    ? new Date(vacEnd).toISOString().slice(0, 16)
+    : "";
 
   app.innerHTML = `
     <header class="topbar topbar--admin">
@@ -282,13 +324,24 @@ function renderAdmin() {
       </div>
     </header>
 
+    <!-- ── DiapStash ── -->
+    <div class="admin-section-header">DiapStash</div>
     <section class="admin-grid">
+
+      <div class="admin-card">
+        <div class="admin-card-icon">🔑</div>
+        <div class="admin-card-body">
+          <h2>Account</h2>
+          <p>Signed in to DiapStash.</p>
+          <button id="logout-btn" class="danger">Sign out</button>
+        </div>
+      </div>
 
       <div class="admin-card">
         <div class="admin-card-icon">🔄</div>
         <div class="admin-card-body">
-          <h2>Sync changes</h2>
-          <p>Only new changes since the last sync are fetched. Use <em>Re-pull full history</em> if you need to rebuild the local cache from scratch.</p>
+          <h2>Sync</h2>
+          <p>Only new changes since the last sync are fetched.</p>
           ${(() => {
             const t = getChangeCacheSyncedAt();
             return t ? `<p class="muted" style="font-size:0.8em">Last synced: ${new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(t))}</p>` : "";
@@ -301,7 +354,7 @@ function renderAdmin() {
             <label class="setting-label" for="sync-interval">Auto-sync every</label>
             <div class="setting-control">
               <input id="sync-interval" type="number" min="1" max="60" class="setting-input" value="${getSyncIntervalMinutes()}" />
-              <span style="line-height:2;white-space:nowrap">min</span>
+              <span class="setting-unit">min</span>
               <button id="save-sync-interval" class="primary">Save</button>
             </div>
           </div>
@@ -309,31 +362,9 @@ function renderAdmin() {
       </div>
 
       <div class="admin-card">
-        <div class="admin-card-icon">🔑</div>
-        <div class="admin-card-body">
-          <h2>DiapStash account</h2>
-          <p>Sign out of your DiapStash account.</p>
-          <button id="logout-btn" class="danger">Sign out</button>
-        </div>
-      </div>
-
-      <div class="admin-card">
-        <div class="admin-card-icon">🔒</div>
-        <div class="admin-card-body">
-          <h2>Chaster</h2>
-          <p>${chasterConnected
-            ? "Connected — lock sessions sync to the panel."
-            : "Connect your Chaster account to track lock time and punishments."}</p>
-          ${chasterConnected
-            ? `<button id="chaster-disconnect-btn" class="danger">Disconnect Chaster</button>`
-            : `<button id="chaster-connect-btn" class="primary">Connect Chaster</button>`}
-        </div>
-      </div>
-
-      <div class="admin-card">
         <div class="admin-card-icon">⚙️</div>
         <div class="admin-card-body">
-          <h2>Display settings</h2>
+          <h2>Display</h2>
           <div class="setting-row">
             <label class="setting-label" for="display-count">Changes to show</label>
             <div class="setting-control">
@@ -347,19 +378,19 @@ function renderAdmin() {
       <div class="admin-card">
         <div class="admin-card-icon">🔥</div>
         <div class="admin-card-body">
-          <h2>Streak settings</h2>
+          <h2>Streak</h2>
           <div class="setting-row">
             <label class="setting-label" for="streak-break-value">Streak break after</label>
             <div class="setting-control">
               <input id="streak-break-value" type="number" min="1" max="365" step="1" class="setting-input" value="${getStreakBreakValue()}" />
               <select id="streak-break-unit" class="setting-select">
                 <option value="hours" ${getStreakBreakUnit() === "hours" ? "selected" : ""}>hours</option>
-                <option value="days" ${getStreakBreakUnit() === "days" ? "selected" : ""}>days</option>
+                <option value="days"  ${getStreakBreakUnit() === "days"  ? "selected" : ""}>days</option>
               </select>
               <button id="save-streak-break" class="primary">Save</button>
             </div>
           </div>
-          <div class="setting-row" style="margin-top: 14px;">
+          <div class="setting-row" style="margin-top:14px">
             <label class="setting-label toggle-label" for="show-longest-streak">
               <span>Show longest streak</span>
               <span class="toggle-wrap">
@@ -371,28 +402,265 @@ function renderAdmin() {
         </div>
       </div>
 
+    </section>
+
+    <!-- ── Chaster ── -->
+    <div class="admin-section-header">
+      Chaster
+      <label class="toggle-label admin-section-toggle" for="chaster-enabled">
+        <span class="toggle-wrap">
+          <input id="chaster-enabled" type="checkbox" class="toggle-input" ${chasterOn ? "checked" : ""} />
+          <span class="toggle-track"><span class="toggle-thumb"></span></span>
+        </span>
+      </label>
+    </div>
+
+    <section class="admin-grid" id="chaster-section" ${!chasterOn ? 'style="display:none"' : ""}>
+
+      <div class="admin-card">
+        <div class="admin-card-icon">🔗</div>
+        <div class="admin-card-body">
+          <h2>Connection</h2>
+          <p>${chasterConnected ? "Connected to Chaster." : "Not connected — connect to enable lock tracking."}</p>
+          ${chasterConnected
+            ? `<button id="chaster-disconnect-btn" class="danger">Disconnect Chaster</button>`
+            : `<button id="chaster-connect-btn" class="primary">Connect Chaster</button>`}
+        </div>
+      </div>
+
+      <div class="admin-card">
+        <div class="admin-card-icon">🔐</div>
+        <div class="admin-card-body">
+          <h2>Lock</h2>
+          <p>The panel will add or remove time from this Chaster lock based on your rules below.</p>
+          ${targetLockId
+            ? `<p class="muted" style="font-size:0.8em">Lock ID: <code>${escapeHtml(targetLockId)}</code></p>
+               <div style="display:flex;gap:8px;flex-wrap:wrap">
+                 <button id="create-lock-btn" class="primary">Create new lock</button>
+                 <button id="clear-lock-btn" class="danger">Clear lock ID</button>
+               </div>`
+            : `<p class="muted">No lock selected. Create one or paste an existing lock ID below.</p>
+               <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                 <button id="create-lock-btn" class="primary">Create new lock</button>
+                 <span class="muted">or</span>
+                 <input id="lock-id-input" type="text" class="setting-input" placeholder="Lock ID" style="flex:1;min-width:140px" />
+                 <button id="save-lock-id-btn" class="primary">Use this</button>
+               </div>`}
+          <p id="lock-status" class="muted" style="font-size:0.8em;margin-top:8px"></p>
+        </div>
+      </div>
+
+      <div class="admin-card">
+        <div class="admin-card-icon">📅</div>
+        <div class="admin-card-body">
+          <h2>Lookback start</h2>
+          <p>Events (punishments & rewards) are only tracked from this date onward. Changes before this date are ignored.</p>
+          <div class="setting-row">
+            <label class="setting-label" for="lookback-date">Start tracking from</label>
+            <div class="setting-control">
+              <input id="lookback-date" type="date" class="setting-input" value="${lookbackVal}" />
+              <button id="save-lookback-btn" class="primary">Save</button>
+              ${lookback ? `<button id="clear-lookback-btn" class="danger">Clear</button>` : ""}
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div class="admin-card">
         <div class="admin-card-icon">⚠️</div>
         <div class="admin-card-body">
-          <h2>Punishment</h2>
-          <p>Time added to Chaster for each streak break. Stacks if not served before the next break.</p>
+          <h2>Punishments</h2>
+
+          <p class="setting-section-label">Streak break</p>
           <div class="setting-row">
-            <label class="setting-label" for="punishment-value">Per streak break</label>
+            <label class="setting-label" for="punishment-value">Per break</label>
             <div class="setting-control">
-              <input id="punishment-value" type="number" min="0" max="365" step="1" class="setting-input" value="${getPunishmentValue()}" />
+              <input id="punishment-value" type="number" min="0" max="720" step="1" class="setting-input" value="${getPunishmentValue()}" />
               <select id="punishment-unit" class="setting-select">
                 <option value="hours" ${getPunishmentUnit() === "hours" ? "selected" : ""}>hours</option>
-                <option value="days" ${getPunishmentUnit() === "days" ? "selected" : ""}>days</option>
+                <option value="days"  ${getPunishmentUnit() === "days"  ? "selected" : ""}>days</option>
               </select>
               <button id="save-punishment" class="primary">Save</button>
             </div>
           </div>
+
+          <p class="setting-section-label" style="margin-top:16px">Overnight miss</p>
+          <div class="setting-row">
+            <label class="setting-label toggle-label" for="overnight-punishment-enabled">
+              <span>Enabled</span>
+              <span class="toggle-wrap">
+                <input id="overnight-punishment-enabled" type="checkbox" class="toggle-input" ${getOvernightPunishmentEnabled() ? "checked" : ""} />
+                <span class="toggle-track"><span class="toggle-thumb"></span></span>
+              </span>
+            </label>
+          </div>
+          <div class="setting-row">
+            <label class="setting-label" for="overnight-punishment-hours">Per miss</label>
+            <div class="setting-control">
+              <input id="overnight-punishment-hours" type="number" min="0" max="72" step="0.5" class="setting-input" value="${getOvernightPunishmentHours()}" />
+              <span class="setting-unit">hours</span>
+              <button id="save-overnight-punishment" class="primary">Save</button>
+            </div>
+          </div>
+
+          <p class="setting-section-label" style="margin-top:16px">Milestone miss</p>
+          <div class="setting-row">
+            <label class="setting-label" for="milestone-miss-hours">Per miss</label>
+            <div class="setting-control">
+              <input id="milestone-miss-hours" type="number" min="0" max="720" step="1" class="setting-input" value="${getMilestoneMissPunishmentHours()}" />
+              <span class="setting-unit">hours</span>
+              <button id="save-milestone-miss" class="primary">Save</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="admin-card">
+        <div class="admin-card-icon">✨</div>
+        <div class="admin-card-body">
+          <h2>Rewards</h2>
+
+          <p class="setting-section-label">Consecutive streak days</p>
+          <div class="setting-row">
+            <label class="setting-label toggle-label" for="streak-reward-enabled">
+              <span>Enabled</span>
+              <span class="toggle-wrap">
+                <input id="streak-reward-enabled" type="checkbox" class="toggle-input" ${getStreakRewardEnabled() ? "checked" : ""} />
+                <span class="toggle-track"><span class="toggle-thumb"></span></span>
+              </span>
+            </label>
+          </div>
+          <div class="setting-row">
+            <label class="setting-label" for="streak-reward-days">Every N days</label>
+            <div class="setting-control">
+              <input id="streak-reward-days" type="number" min="1" max="365" step="1" class="setting-input" value="${getStreakRewardDays()}" />
+              <span class="setting-unit">days</span>
+            </div>
+          </div>
+          <div class="setting-row">
+            <label class="setting-label" for="streak-reward-hours">Remove</label>
+            <div class="setting-control">
+              <input id="streak-reward-hours" type="number" min="0" max="72" step="0.5" class="setting-input" value="${getStreakRewardHours()}" />
+              <span class="setting-unit">hours</span>
+              <button id="save-streak-reward" class="primary">Save</button>
+            </div>
+          </div>
+
+          <p class="setting-section-label" style="margin-top:16px">Overnight wear</p>
+          <div class="setting-row">
+            <label class="setting-label toggle-label" for="overnight-reward-enabled">
+              <span>Enabled</span>
+              <span class="toggle-wrap">
+                <input id="overnight-reward-enabled" type="checkbox" class="toggle-input" ${getOvernightRewardEnabled() ? "checked" : ""} />
+                <span class="toggle-track"><span class="toggle-thumb"></span></span>
+              </span>
+            </label>
+          </div>
+          <div class="setting-row">
+            <label class="setting-label" for="overnight-reward-hours">Per night</label>
+            <div class="setting-control">
+              <input id="overnight-reward-hours" type="number" min="0" max="72" step="0.5" class="setting-input" value="${getOvernightRewardHours()}" />
+              <span class="setting-unit">hours</span>
+              <button id="save-overnight-reward" class="primary">Save</button>
+            </div>
+          </div>
+
+          <p class="setting-section-label" style="margin-top:16px">Streak milestone — day off</p>
+          <div class="setting-row">
+            <label class="setting-label toggle-label" for="milestone-enabled">
+              <span>Enabled</span>
+              <span class="toggle-wrap">
+                <input id="milestone-enabled" type="checkbox" class="toggle-input" ${getMilestoneEnabled() ? "checked" : ""} />
+                <span class="toggle-track"><span class="toggle-thumb"></span></span>
+              </span>
+            </label>
+          </div>
+          <div class="setting-row">
+            <label class="setting-label" for="milestone-days">Every N days</label>
+            <div class="setting-control">
+              <input id="milestone-days" type="number" min="1" max="365" step="1" class="setting-input" value="${getMilestoneDays()}" />
+              <span class="setting-unit">days</span>
+            </div>
+          </div>
+          <div class="setting-row">
+            <label class="setting-label" for="milestone-window-hours">Lock back up within</label>
+            <div class="setting-control">
+              <input id="milestone-window-hours" type="number" min="1" max="72" step="1" class="setting-input" value="${getMilestoneWindowHours()}" />
+              <span class="setting-unit">hours</span>
+              <button id="save-milestone" class="primary">Save</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="admin-card">
+        <div class="admin-card-icon">🌙</div>
+        <div class="admin-card-body">
+          <h2>Overnight windows</h2>
+          <p class="muted" style="font-size:0.8em">Windows that cross midnight: set start hour &gt; end hour (e.g. 22:00 → 06:00).</p>
+
+          <p class="setting-section-label">Weekday (Mon–Fri)</p>
+          <div class="setting-row">
+            <label class="setting-label">From</label>
+            <div class="setting-control">
+              <input id="wday-start" type="time" class="setting-input" value="${getOvernightWeekdayStart()}" />
+              <span class="setting-unit">to</span>
+              <input id="wday-end" type="time" class="setting-input" value="${getOvernightWeekdayEnd()}" />
+              <button id="save-wday-window" class="primary">Save</button>
+            </div>
+          </div>
+
+          <p class="setting-section-label" style="margin-top:12px">Weekend (Sat–Sun)</p>
+          <div class="setting-row">
+            <label class="setting-label">From</label>
+            <div class="setting-control">
+              <input id="wend-start" type="time" class="setting-input" value="${getOvernightWeekendStart()}" />
+              <span class="setting-unit">to</span>
+              <input id="wend-end" type="time" class="setting-input" value="${getOvernightWeekendEnd()}" />
+              <button id="save-wend-window" class="primary">Save</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="admin-card${nowInVacation ? " admin-card--vacation" : ""}">
+        <div class="admin-card-icon">🏖️</div>
+        <div class="admin-card-body">
+          <h2>Vacation mode${nowInVacation ? " <span class='lock-badge'>Active</span>" : ""}</h2>
+          <p>Pauses all streak/punishment ticking while away. No punishments are generated for gaps within the vacation window.</p>
+          <div class="setting-row">
+            <label class="setting-label" for="vacation-start">From</label>
+            <div class="setting-control">
+              <input id="vacation-start" type="datetime-local" class="setting-input" value="${vacStartVal}" />
+            </div>
+          </div>
+          <div class="setting-row">
+            <label class="setting-label" for="vacation-end">To</label>
+            <div class="setting-control">
+              <input id="vacation-end" type="datetime-local" class="setting-input" value="${vacEndVal}" />
+              <button id="save-vacation-btn" class="primary">Save</button>
+              ${(vacStart || vacEnd) ? `<button id="clear-vacation-btn" class="danger">Clear</button>` : ""}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="admin-card">
+        <div class="admin-card-icon">📋</div>
+        <div class="admin-card-body">
+          <h2>Event log</h2>
+          <div style="display:flex;gap:8px;margin-bottom:12px">
+            <button id="sync-events-btn" class="primary">Apply pending events now</button>
+            <button id="clear-events-btn" class="danger">Clear log</button>
+          </div>
+          ${renderEventLogHtml()}
         </div>
       </div>
 
     </section>
   `;
 
+  // ── Back link ──
   app.querySelector<HTMLAnchorElement>(".back-link")!.addEventListener("click", (e) => {
     e.preventDefault();
     history.pushState(null, "", "/");
@@ -401,12 +669,13 @@ function renderAdmin() {
     startSyncTimer();
   });
 
+  // ── DiapStash ──
   app.querySelector<HTMLButtonElement>("#refresh-btn")!.addEventListener("click", async () => {
     const btn = app.querySelector<HTMLButtonElement>("#refresh-btn")!;
     btn.disabled = true; btn.textContent = "Syncing…";
     try {
       const all = await fetchAllChanges();
-      btn.textContent = `Done — ${all.length} changes cached`;
+      btn.textContent = `Done — ${all.length} changes`;
     } catch {
       btn.textContent = "Error";
     }
@@ -426,14 +695,13 @@ function renderAdmin() {
     setTimeout(() => { btn.textContent = "Re-pull full history"; btn.disabled = false; }, 2000);
   });
 
-  const saveSyncIntervalBtn = app.querySelector<HTMLButtonElement>("#save-sync-interval")!;
-  saveSyncIntervalBtn.addEventListener("click", () => {
+  const saveSyncBtn = app.querySelector<HTMLButtonElement>("#save-sync-interval")!;
+  saveSyncBtn.addEventListener("click", () => {
     const n = parseInt(app.querySelector<HTMLInputElement>("#sync-interval")!.value, 10);
     if (!Number.isFinite(n) || n < 1) return;
     setSyncIntervalMinutes(n);
     startSyncTimer();
-    saveSyncIntervalBtn.textContent = "Saved!";
-    setTimeout(() => { saveSyncIntervalBtn.textContent = "Save"; }, 1500);
+    flash(saveSyncBtn, "Saved!");
   });
 
   app.querySelector<HTMLButtonElement>("#logout-btn")!.addEventListener("click", () => {
@@ -441,47 +709,227 @@ function renderAdmin() {
     renderLogin();
   });
 
-  app.querySelector<HTMLButtonElement>("#chaster-connect-btn")?.addEventListener("click", () => {
-    startChasterLogin().catch(console.error);
-  });
-
-  app.querySelector<HTMLButtonElement>("#chaster-disconnect-btn")?.addEventListener("click", () => {
-    clearChasterTokens();
-    renderAdmin();
-  });
-
   const saveDisplayBtn = app.querySelector<HTMLButtonElement>("#save-display-count")!;
   saveDisplayBtn.addEventListener("click", () => {
     const n = parseInt(app.querySelector<HTMLInputElement>("#display-count")!.value, 10);
     if (!Number.isFinite(n) || n < 1) return;
     setDisplayCount(n);
-    saveDisplayBtn.textContent = "Saved!";
-    setTimeout(() => { saveDisplayBtn.textContent = "Save"; }, 1500);
+    flash(saveDisplayBtn, "Saved!");
   });
 
   const saveStreakBtn = app.querySelector<HTMLButtonElement>("#save-streak-break")!;
   saveStreakBtn.addEventListener("click", () => {
-    const n = parseFloat(app.querySelector<HTMLInputElement>("#streak-break-value")!.value);
+    const n    = parseFloat(app.querySelector<HTMLInputElement>("#streak-break-value")!.value);
     const unit = app.querySelector<HTMLSelectElement>("#streak-break-unit")!.value === "days" ? "days" : "hours";
     if (!Number.isFinite(n) || n < 0) return;
     setStreakBreak(n, unit);
-    saveStreakBtn.textContent = "Saved!";
-    setTimeout(() => { saveStreakBtn.textContent = "Save"; }, 1500);
+    flash(saveStreakBtn, "Saved!");
   });
 
   app.querySelector<HTMLInputElement>("#show-longest-streak")!.addEventListener("change", (e) => {
     setShowLongestStreak((e.target as HTMLInputElement).checked);
   });
 
-  const savePunishmentBtn = app.querySelector<HTMLButtonElement>("#save-punishment")!;
-  savePunishmentBtn.addEventListener("click", () => {
-    const n = parseFloat(app.querySelector<HTMLInputElement>("#punishment-value")!.value);
+  // ── Chaster section toggle ──
+  app.querySelector<HTMLInputElement>("#chaster-enabled")!.addEventListener("change", (e) => {
+    const enabled = (e.target as HTMLInputElement).checked;
+    setChasterEnabled(enabled);
+    const section = app.querySelector<HTMLElement>("#chaster-section");
+    if (section) section.style.display = enabled ? "" : "none";
+  });
+
+  // ── Chaster: connection ──
+  app.querySelector<HTMLButtonElement>("#chaster-connect-btn")?.addEventListener("click", () => {
+    startChasterLogin().catch(console.error);
+  });
+  app.querySelector<HTMLButtonElement>("#chaster-disconnect-btn")?.addEventListener("click", () => {
+    clearChasterTokens();
+    renderAdmin();
+  });
+
+  // ── Chaster: lock ──
+  app.querySelector<HTMLButtonElement>("#create-lock-btn")?.addEventListener("click", async () => {
+    const btn    = app.querySelector<HTMLButtonElement>("#create-lock-btn")!;
+    const status = app.querySelector<HTMLElement>("#lock-status")!;
+    btn.disabled = true; btn.textContent = "Creating…";
+    try {
+      const { createDstashLock } = await import("./chaster");
+      const id = await createDstashLock();
+      setTargetLockId(id);
+      status.textContent = `Lock created: ${id}`;
+      flash(btn, "Done!");
+      setTimeout(() => renderAdmin(), 1500);
+    } catch (err) {
+      status.textContent = String(err);
+      btn.disabled = false; btn.textContent = "Create new lock";
+    }
+  });
+
+  app.querySelector<HTMLButtonElement>("#clear-lock-btn")?.addEventListener("click", () => {
+    clearTargetLockId();
+    renderAdmin();
+  });
+
+  app.querySelector<HTMLButtonElement>("#save-lock-id-btn")?.addEventListener("click", () => {
+    const val = app.querySelector<HTMLInputElement>("#lock-id-input")!.value.trim();
+    if (!val) return;
+    setTargetLockId(val);
+    renderAdmin();
+  });
+
+  // ── Chaster: lookback ──
+  app.querySelector<HTMLButtonElement>("#save-lookback-btn")!.addEventListener("click", () => {
+    const val = app.querySelector<HTMLInputElement>("#lookback-date")!.value;
+    if (!val) return;
+    setLookbackStart(new Date(val).getTime());
+    flash(app.querySelector<HTMLButtonElement>("#save-lookback-btn")!, "Saved!");
+  });
+  app.querySelector<HTMLButtonElement>("#clear-lookback-btn")?.addEventListener("click", () => {
+    clearLookbackStart();
+    renderAdmin();
+  });
+
+  // ── Punishments ──
+  const savePunBtn = app.querySelector<HTMLButtonElement>("#save-punishment")!;
+  savePunBtn.addEventListener("click", () => {
+    const n    = parseFloat(app.querySelector<HTMLInputElement>("#punishment-value")!.value);
     const unit = app.querySelector<HTMLSelectElement>("#punishment-unit")!.value === "days" ? "days" : "hours";
     if (!Number.isFinite(n) || n < 0) return;
     setPunishment(n, unit);
-    savePunishmentBtn.textContent = "Saved!";
-    setTimeout(() => { savePunishmentBtn.textContent = "Save"; }, 1500);
+    flash(savePunBtn, "Saved!");
   });
+
+  app.querySelector<HTMLInputElement>("#overnight-punishment-enabled")!.addEventListener("change", (e) => {
+    setOvernightPunishmentEnabled((e.target as HTMLInputElement).checked);
+  });
+  const saveOvernightPunBtn = app.querySelector<HTMLButtonElement>("#save-overnight-punishment")!;
+  saveOvernightPunBtn.addEventListener("click", () => {
+    const n = parseFloat(app.querySelector<HTMLInputElement>("#overnight-punishment-hours")!.value);
+    if (!Number.isFinite(n) || n < 0) return;
+    setOvernightPunishmentHours(n);
+    flash(saveOvernightPunBtn, "Saved!");
+  });
+
+  const saveMissPunBtn = app.querySelector<HTMLButtonElement>("#save-milestone-miss")!;
+  saveMissPunBtn.addEventListener("click", () => {
+    const n = parseFloat(app.querySelector<HTMLInputElement>("#milestone-miss-hours")!.value);
+    if (!Number.isFinite(n) || n < 0) return;
+    setMilestoneMissPunishmentHours(n);
+    flash(saveMissPunBtn, "Saved!");
+  });
+
+  // ── Rewards ──
+  app.querySelector<HTMLInputElement>("#streak-reward-enabled")!.addEventListener("change", (e) => {
+    setStreakRewardEnabled((e.target as HTMLInputElement).checked);
+  });
+  const saveStreakRewBtn = app.querySelector<HTMLButtonElement>("#save-streak-reward")!;
+  saveStreakRewBtn.addEventListener("click", () => {
+    const days  = parseInt(app.querySelector<HTMLInputElement>("#streak-reward-days")!.value, 10);
+    const hours = parseFloat(app.querySelector<HTMLInputElement>("#streak-reward-hours")!.value);
+    if (!Number.isFinite(days) || days < 1 || !Number.isFinite(hours) || hours < 0) return;
+    setStreakRewardDays(days);
+    setStreakRewardHours(hours);
+    flash(saveStreakRewBtn, "Saved!");
+  });
+
+  app.querySelector<HTMLInputElement>("#overnight-reward-enabled")!.addEventListener("change", (e) => {
+    setOvernightRewardEnabled((e.target as HTMLInputElement).checked);
+  });
+  const saveOvernightRewBtn = app.querySelector<HTMLButtonElement>("#save-overnight-reward")!;
+  saveOvernightRewBtn.addEventListener("click", () => {
+    const n = parseFloat(app.querySelector<HTMLInputElement>("#overnight-reward-hours")!.value);
+    if (!Number.isFinite(n) || n < 0) return;
+    setOvernightRewardHours(n);
+    flash(saveOvernightRewBtn, "Saved!");
+  });
+
+  app.querySelector<HTMLInputElement>("#milestone-enabled")!.addEventListener("change", (e) => {
+    setMilestoneEnabled((e.target as HTMLInputElement).checked);
+  });
+  const saveMilestoneBtn = app.querySelector<HTMLButtonElement>("#save-milestone")!;
+  saveMilestoneBtn.addEventListener("click", () => {
+    const days  = parseInt(app.querySelector<HTMLInputElement>("#milestone-days")!.value, 10);
+    const hours = parseFloat(app.querySelector<HTMLInputElement>("#milestone-window-hours")!.value);
+    if (!Number.isFinite(days) || days < 1 || !Number.isFinite(hours) || hours < 0) return;
+    setMilestoneDays(days);
+    setMilestoneWindowHours(hours);
+    flash(saveMilestoneBtn, "Saved!");
+  });
+
+  // ── Overnight windows ──
+  const saveWdayBtn = app.querySelector<HTMLButtonElement>("#save-wday-window")!;
+  saveWdayBtn.addEventListener("click", () => {
+    setOvernightWeekdayStart(app.querySelector<HTMLInputElement>("#wday-start")!.value);
+    setOvernightWeekdayEnd(app.querySelector<HTMLInputElement>("#wday-end")!.value);
+    flash(saveWdayBtn, "Saved!");
+  });
+  const saveWendBtn = app.querySelector<HTMLButtonElement>("#save-wend-window")!;
+  saveWendBtn.addEventListener("click", () => {
+    setOvernightWeekendStart(app.querySelector<HTMLInputElement>("#wend-start")!.value);
+    setOvernightWeekendEnd(app.querySelector<HTMLInputElement>("#wend-end")!.value);
+    flash(saveWendBtn, "Saved!");
+  });
+
+  // ── Vacation ──
+  app.querySelector<HTMLButtonElement>("#save-vacation-btn")!.addEventListener("click", () => {
+    const startVal = app.querySelector<HTMLInputElement>("#vacation-start")!.value;
+    const endVal   = app.querySelector<HTMLInputElement>("#vacation-end")!.value;
+    if (!startVal || !endVal) return;
+    setVacation(new Date(startVal).getTime(), new Date(endVal).getTime());
+    renderAdmin();
+  });
+  app.querySelector<HTMLButtonElement>("#clear-vacation-btn")?.addEventListener("click", () => {
+    clearVacation();
+    renderAdmin();
+  });
+
+  // ── Event log ──
+  app.querySelector<HTMLButtonElement>("#sync-events-btn")!.addEventListener("click", async () => {
+    const btn = app.querySelector<HTMLButtonElement>("#sync-events-btn")!;
+    btn.disabled = true; btn.textContent = "Applying…";
+    try {
+      const all = getCachedChanges() ?? await fetchAllChanges();
+      await syncEvents(all);
+      flash(btn, "Done!");
+      setTimeout(() => renderAdmin(), 1000);
+    } catch (err) {
+      btn.textContent = String(err);
+      setTimeout(() => { btn.textContent = "Apply pending events now"; btn.disabled = false; }, 3000);
+    }
+  });
+
+  app.querySelector<HTMLButtonElement>("#clear-events-btn")!.addEventListener("click", () => {
+    clearEventLog();
+    renderAdmin();
+  });
+}
+
+// ── Event log HTML helper ─────────────────────────────────────────────────────
+
+function renderEventLogHtml(): string {
+  const log = loadEventLog().sort((a, b) => b.triggeredAt - a.triggeredAt).slice(0, 50);
+  if (log.length === 0) return `<p class="muted">No events yet. Set a lookback date and run a sync.</p>`;
+
+  return `<div class="event-log">${log.map(ev => {
+    const isPun  = ev.type.startsWith("punishment_");
+    const isInfo = ev.deltaMs === 0;
+    const icon   = isPun ? "⚠️" : isInfo ? "🏆" : "✨";
+    const cls    = isPun ? "event-log-row--punishment" : isInfo ? "event-log-row--info" : "event-log-row--reward";
+    const delta  = formatEventDelta(ev.deltaMs);
+    const status = ev.error
+      ? `<span class="event-status event-status--error" title="${escapeHtml(ev.error)}">failed</span>`
+      : !ev.applied && ev.deltaMs !== 0
+        ? `<span class="event-status event-status--pending">pending</span>`
+        : `<span class="event-status event-status--ok">applied</span>`;
+    const d = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "short" }).format(new Date(ev.triggeredAt));
+    return `<div class="event-log-row ${cls}">
+      <span class="event-icon">${icon}</span>
+      <span class="event-desc">${escapeHtml(ev.description)}</span>
+      ${delta ? `<span class="event-delta">${escapeHtml(delta)}</span>` : ""}
+      <span class="event-time">${d}</span>
+      ${status}
+    </div>`;
+  }).join("")}</div>`;
 }
 
 // ── Error screen ──────────────────────────────────────────────────────────────
@@ -502,10 +950,17 @@ function renderError(err: unknown) {
 
 // ── Utilities ─────────────────────────────────────────────────────────────────
 
+function flash(btn: HTMLButtonElement, label: string, origLabel?: string) {
+  const orig = origLabel ?? btn.textContent ?? "Save";
+  btn.textContent = label;
+  btn.disabled = true;
+  setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 1500);
+}
+
 function formatMs(ms: number): string {
   if (ms <= 0) return "0h";
   const hours = Math.floor(ms / 3_600_000);
-  const days = Math.floor(hours / 24);
+  const days  = Math.floor(hours / 24);
   if (days >= 1) {
     const rem = hours % 24;
     return rem > 0 ? `${days}d ${rem}h` : `${days}d`;
@@ -514,7 +969,7 @@ function formatMs(ms: number): string {
 }
 
 function formatLockDate(d: Date): string {
-  const now = new Date();
+  const now     = new Date();
   const sameDay = d.toDateString() === now.toDateString();
   return new Intl.DateTimeFormat(undefined, sameDay
     ? { hour: "2-digit", minute: "2-digit" }
