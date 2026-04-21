@@ -12,6 +12,8 @@ SERVICE_NAME="dstash-panel"
 PUBLIC_PORT=5173
 ADMIN_PORT=5174
 UPDATE_CMD="/usr/local/bin/dstash-update"
+CERT_DIR="/etc/ssl/dstash-panel"
+NGINX_CONF="/etc/nginx/sites-available/dstash-panel"
 
 # ── Colours ───────────────────────────────────────────────────────────────────
 
@@ -40,7 +42,7 @@ check_debian() {
   fi
 }
 
-# ── Dependency installation ───────────────────────────────────────────────────
+# ── Dependencies ──────────────────────────────────────────────────────────────
 
 install_deps() {
   msg_step "Installing system dependencies"
@@ -48,8 +50,8 @@ install_deps() {
   msg_info "Updating apt..."
   apt-get update -qq
 
-  msg_info "Installing git, curl, ca-certificates..."
-  apt-get install -y -qq git curl ca-certificates
+  msg_info "Installing git, curl, openssl, nginx, ca-certificates..."
+  apt-get install -y -qq git curl openssl nginx ca-certificates
 
   # Node.js 20 LTS via NodeSource
   local node_version=0
@@ -61,6 +63,65 @@ install_deps() {
   fi
 
   msg_ok "Node $(node -v) / npm $(npm -v)"
+}
+
+# ── TLS + nginx ───────────────────────────────────────────────────────────────
+
+install_nginx() {
+  msg_step "Configuring HTTPS (nginx + self-signed certificate)"
+
+  local ip
+  ip=$(hostname -I | awk '{print $1}')
+
+  if [[ -f "${CERT_DIR}/cert.pem" ]]; then
+    msg_warn "Certificate already exists — skipping TLS generation."
+  else
+    msg_info "Generating self-signed certificate for ${ip}..."
+    mkdir -p "$CERT_DIR"
+    openssl req -x509 -nodes -newkey rsa:2048 -days 3650 \
+      -keyout "${CERT_DIR}/key.pem" \
+      -out    "${CERT_DIR}/cert.pem" \
+      -subj   "/CN=${ip}" \
+      -addext "subjectAltName=IP:${ip}" \
+      2>/dev/null
+    chmod 600 "${CERT_DIR}/key.pem"
+    msg_ok "Certificate generated (valid 10 years)"
+  fi
+
+  msg_info "Writing nginx config..."
+  cat > "$NGINX_CONF" <<EOF
+server {
+    listen 80;
+    server_name _;
+    return 301 https://\$host\$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name _;
+
+    ssl_certificate     ${CERT_DIR}/cert.pem;
+    ssl_certificate_key ${CERT_DIR}/key.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    location / {
+        proxy_pass http://localhost:${PUBLIC_PORT};
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}
+EOF
+
+  ln -sf "$NGINX_CONF" /etc/nginx/sites-enabled/dstash-panel
+  rm -f /etc/nginx/sites-enabled/default
+
+  nginx -t -q
+  systemctl enable nginx -q
+  systemctl restart nginx
+
+  msg_ok "nginx configured — serving HTTPS on port 443"
 }
 
 # ── Clone ─────────────────────────────────────────────────────────────────────
@@ -89,19 +150,22 @@ configure() {
     return
   fi
 
-  # Detect external IP for the reminder
   local ip
   ip=$(hostname -I | awk '{print $1}')
 
   echo ""
-  echo -e "  ${DIM}Register your OAuth apps before continuing:${NC}"
-  echo -e "  ${DIM}• DiapStash: https://account.diapstash.com (API Access tab)${NC}"
-  echo -e "  ${DIM}  - App type: Javascript Web App${NC}"
-  echo -e "  ${DIM}  - Redirect URL: http://${ip}:${PUBLIC_PORT}/${NC}"
-  echo -e "  ${DIM}  - Scopes: cloud-sync.history, cloud-sync.types, offline_access${NC}"
-  echo -e "  ${DIM}• Chaster (optional): https://chaster.app/developers${NC}"
-  echo -e "  ${DIM}  - Redirect URL: http://${ip}:${PUBLIC_PORT}/${NC}"
-  echo -e "  ${DIM}  - Scopes: locks, profile${NC}"
+  echo -e "  ${DIM}Register your OAuth apps before continuing.${NC}"
+  echo -e "  ${DIM}Use these exact redirect URLs (HTTPS, no port number):${NC}"
+  echo ""
+  echo -e "  ${DIM}• DiapStash — https://account.diapstash.com › API Access tab${NC}"
+  echo -e "  ${DIM}  App type:    Javascript Web App${NC}"
+  echo -e "  ${DIM}  Redirect:    https://${ip}/${NC}"
+  echo -e "  ${DIM}  Origin:      https://${ip}${NC}"
+  echo -e "  ${DIM}  Scopes:      cloud-sync.history, cloud-sync.types, offline_access${NC}"
+  echo ""
+  echo -e "  ${DIM}• Chaster (optional) — https://chaster.app/developers${NC}"
+  echo -e "  ${DIM}  Redirect:    https://${ip}/${NC}"
+  echo -e "  ${DIM}  Scopes:      locks, profile${NC}"
   echo ""
 
   local ds_id=""
@@ -171,6 +235,9 @@ EOF
 install_motd() {
   msg_step "Installing login status banner"
 
+  local ip
+  ip=$(hostname -I | awk '{print $1}')
+
   cat > /etc/update-motd.d/99-dstash-panel <<MOTD
 #!/usr/bin/env bash
 SVC="dstash-panel"
@@ -180,7 +247,7 @@ case "\$STATUS" in
   inactive) ICON="○"; CLR="\033[0;33m" ;;
   *)        ICON="✘"; CLR="\033[0;31m" ;;
 esac
-echo -e "  \${CLR}\${ICON}\033[0m  dstash-panel  \${STATUS}  │  :${PUBLIC_PORT} public  │  :${ADMIN_PORT} admin"
+echo -e "  \${CLR}\${ICON}\033[0m  dstash-panel  \${STATUS}  │  https://${ip}  │  admin :${ADMIN_PORT}"
 MOTD
 
   chmod +x /etc/update-motd.d/99-dstash-panel
@@ -242,6 +309,7 @@ main() {
   check_root
   check_debian
   install_deps
+  install_nginx
   clone_repo
   configure
   build_app
@@ -256,10 +324,13 @@ main() {
   echo -e "${GREEN}${BOLD}  Installation complete!${NC}"
   echo -e "${DIM}  ─────────────────────────────────────────${NC}"
   echo ""
-  echo -e "  Public panel  →  http://${ip}:${PUBLIC_PORT}"
-  echo -e "  Admin panel   →  http://${ip}:${ADMIN_PORT}  ${YELLOW}(do not expose publicly)${NC}"
+  echo -e "  Public panel  →  ${BOLD}https://${ip}/${NC}"
+  echo -e "  Admin panel   →  http://${ip}:${ADMIN_PORT}  ${YELLOW}(keep this local)${NC}"
   echo ""
-  echo -e "  ${DIM}dstash-update      pull and rebuild from ${BRANCH}${NC}"
+  echo -e "  ${YELLOW}Note:${NC} Your browser will warn about the self-signed certificate."
+  echo -e "  Click ${DIM}Advanced → Proceed${NC} to continue — this is expected."
+  echo ""
+  echo -e "  ${DIM}dstash-update               pull and rebuild from ${BRANCH}${NC}"
   echo -e "  ${DIM}journalctl -u ${SERVICE_NAME} -f   live logs${NC}"
   echo ""
 }

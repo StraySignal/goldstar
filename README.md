@@ -23,8 +23,8 @@ Client-side SPA (vanilla TypeScript + Vite), OAuth 2.0 + PKCE — no backend, no
    | Field | Value |
    |---|---|
    | Application type | `Javascript Web App` (PKCE — no client secret) |
-   | Redirect URL | `http://localhost:5173/` (dev) or `http://your-server-ip:5173/` (production) |
-   | Allowed Origin | `http://localhost:5173` (dev) or `http://your-server-ip:5173` (production) |
+   | Redirect URL | `http://localhost:5173/` (dev) or `https://your-server-ip/` (production) |
+   | Allowed Origin | `http://localhost:5173` (dev) or `https://your-server-ip` (production) |
    | Scopes | `cloud-sync.history`, `cloud-sync.types`, `offline_access` |
 
 3. Copy the **Client ID** — you'll need it in the next step.
@@ -40,7 +40,7 @@ Chaster integration enables the lock timeline and punishment tracking. Skip this
 
    | Field | Value |
    |---|---|
-   | Redirect URL | `http://localhost:5173/` (dev) or `http://your-server-ip:5173/` (production) |
+   | Redirect URL | `http://localhost:5173/` (dev) or `https://your-server-ip/` (production) |
    | Scopes | `locks`, `profile` |
 
 3. Copy the **Client ID**.
@@ -91,7 +91,7 @@ This starts two HTTP listeners:
 | `5173` | Public — serves the panel, `/admin` returns 404 |
 | `5174` | Admin — full access including settings |
 
-Expose port `5173` via your reverse proxy or firewall. Keep `5174` local-only.
+**Important:** browsers block `crypto.subtle` (required for OAuth) over plain HTTP on non-localhost origins. Put a TLS-terminating reverse proxy (nginx, Caddy, Traefik) in front of port `5173` so the panel is served over HTTPS. The install script below handles this automatically.
 
 Ports can be overridden with environment variables:
 
@@ -111,13 +111,16 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/StraySignal/dstash-panel
 
 The installer will:
 
-- Install Node.js 20 LTS, git, and dependencies via apt
+- Install Node.js 20 LTS, git, nginx, and dependencies via apt
+- Generate a self-signed TLS certificate and configure nginx as an HTTPS reverse proxy on port 443
 - Clone the repo to `/opt/dstash-panel`
-- Prompt for your OAuth client IDs (with a reminder of the exact redirect URL to register)
+- Prompt for your OAuth client IDs (with the exact HTTPS redirect URL to register)
 - Build the app
 - Install and start a `systemd` service (`dstash-panel`)
 - Add a login status banner showing whether the service is running
 - Install a `dstash-update` command for pulling future updates
+
+Your browser will show a certificate warning the first time — click **Advanced → Proceed**. This is expected with a self-signed cert. If you have a domain, you can replace the cert with one from Let's Encrypt after install.
 
 **To update after install:**
 
