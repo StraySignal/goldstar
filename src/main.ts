@@ -52,27 +52,23 @@ async function boot() {
     console.warn("Chaster callback failed:", err);
   }
 
-  if (!loadTokens()) {
-    renderLogin();
-    return;
-  }
-
   route();
 }
 
 function route() {
   if (location.pathname === "/admin") {
-    renderAdmin();
+    if (!loadTokens()) {
+      renderLogin();
+    } else {
+      renderAdmin();
+    }
   } else {
     renderPanel();
     void loadFeed();
   }
 }
 
-window.addEventListener("popstate", () => {
-  if (!loadTokens()) { renderLogin(); return; }
-  route();
-});
+window.addEventListener("popstate", () => route());
 
 // ── Views ─────────────────────────────────────────────────────────────────────
 
@@ -93,7 +89,6 @@ function renderPanel() {
   app.innerHTML = `
     <header class="topbar">
       <h1>Recent changes</h1>
-      <a href="/admin" class="admin-link" title="Admin panel">⚙</a>
     </header>
     <div id="streak-banner"></div>
     <div id="punishment-banner"></div>
@@ -104,12 +99,6 @@ function renderPanel() {
     </div>
   `;
   startSyncTimer();
-
-  app.querySelector<HTMLAnchorElement>(".admin-link")!.addEventListener("click", (e) => {
-    e.preventDefault();
-    history.pushState(null, "", "/admin");
-    renderAdmin();
-  });
 }
 
 // ── Streak banner ─────────────────────────────────────────────────────────────
@@ -264,7 +253,16 @@ async function loadFeed() {
       streakBreakThresholdMs: thresholdMs,
     });
   } catch (err) {
-    if (err instanceof AuthRequiredError) { renderLogin(); return; }
+    if (err instanceof AuthRequiredError) {
+      status.textContent = "";
+      feed.innerHTML = `
+        <div class="not-setup">
+          <p>This panel hasn't been connected to a DiapStash account yet.</p>
+          <p>Visit <a href="/admin">/admin</a> to sign in.</p>
+        </div>
+      `;
+      return;
+    }
     status.classList.add("error");
     status.textContent = err instanceof Error ? err.message : String(err);
   }
@@ -440,7 +438,6 @@ function renderAdmin() {
 
   app.querySelector<HTMLButtonElement>("#logout-btn")!.addEventListener("click", () => {
     clearTokens();
-    history.pushState(null, "", "/");
     renderLogin();
   });
 

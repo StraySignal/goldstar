@@ -132,6 +132,17 @@ button.primary:hover {
   margin-bottom: 24px;
 }
 
+/* ── Not-set-up placeholder ── */
+
+.not-setup {
+  text-align: center;
+  padding: 48px 20px;
+  color: var(--fg-muted);
+}
+.not-setup a {
+  color: var(--accent);
+}
+
 /* ── Timeline ── */
 
 .timeline {
