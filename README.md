@@ -1,41 +1,145 @@
 # dstash-panel
 # THIS APP WAS CODED ALMOST ENTIRELY BY CLAUDE!!! I AM NOT A DEVELOPER AND MY ABILITY TO PROPERLY REVIEW LLM CODE IS LIMITED!!!
 
-A minimal web panel for viewing your recent DiapStash change history. Client-side SPA, OAuth 2.0 + PKCE.
+A self-hosted web panel for your DiapStash change history. Shows your recent changes, tracks wearing streaks, calculates time-based punishments, and optionally syncs with Chaster for lock session tracking.
 
-## Setup
+Client-side SPA (vanilla TypeScript + Vite), OAuth 2.0 + PKCE — no backend, no database, nothing stored server-side.
 
-1. **Register an OAuth client** at <https://account.diapstash.com> under the *API Access* tab:
-   - **Application type:** `Javascript Web App` (PKCE, no client secret)
-   - **Redirect URL:** `http://localhost:5173/`
-   - **Allowed Origin:** `http://localhost:5173`
-   - **Scopes:** `cloud-sync.history`, `cloud-sync.types`
-2. Copy `.env.example` to `.env.local` and paste your client ID into `VITE_DS_CLIENT_ID`.
-3. Install and run:
+## Features
 
-   ```
-   npm install
-   npm run dev
-   ```
+- **Change feed** — paginated history of DiapStash changes with type names, wetness/messiness levels, leak flags, notes, and tags
+- **Wearing streak tracker** — current and longest streak with configurable break threshold
+- **Punishment system** — configurable time penalty per streak break, stacks if not served before the next break
+- **Chaster integration** — syncs lock sessions to show a timeline alongside the feed; tracks time served against punishment owed
+- **Admin panel** — all settings in one place, accessible on a separate port so it can be kept off the public web
 
-4. Open <http://localhost:5173/> and click **Sign in**.
+---
 
-## What it does (v1)
+## 1. Register a DiapStash OAuth app
 
-- PKCE login against `account.diapstash.com`
-- Fetches `/api/v1/history/changes` sorted newest-first
-- Resolves diaper type names via `/api/v1/type/types/{id}` (public catalog) with fallback to `/api/v1/type/types/custom/{id}` (user customs)
-- Dark-themed feed with state, wetness/messy levels, leak/overflow flags, notes, tags
-- Manual refresh button; tokens persist in `localStorage`, refresh-token rotation handled automatically
+1. Sign in at <https://account.diapstash.com> and open the **API Access** tab.
+2. Create a new application:
 
-## Files
+   | Field | Value |
+   |---|---|
+   | Application type | `Javascript Web App` (PKCE — no client secret) |
+   | Redirect URL | `http://localhost:5173/` (dev) or `http://your-server-ip:5173/` (production) |
+   | Allowed Origin | `http://localhost:5173` (dev) or `http://your-server-ip:5173` (production) |
+   | Scopes | `cloud-sync.history`, `cloud-sync.types`, `offline_access` |
 
-- `src/oauth.ts` — PKCE flow + token storage
-- `src/api.ts` — API client + type-name cache
-- `src/feed.ts` — feed rendering
-- `src/main.ts` — entry / routing
-- `src/styles.css` — dark theme
+3. Copy the **Client ID** — you'll need it in the next step.
 
-## Not in scope for v1
+---
 
-Chaster integration, stock overview, analytics, auto-refresh, hosting config.
+## 2. Register a Chaster OAuth app (optional)
+
+Chaster integration enables the lock timeline and punishment tracking. Skip this section if you don't use Chaster.
+
+1. Go to <https://chaster.app/developers> and create a new OAuth application.
+2. Set the following:
+
+   | Field | Value |
+   |---|---|
+   | Redirect URL | `http://localhost:5173/` (dev) or `http://your-server-ip:5173/` (production) |
+   | Scopes | `locks`, `profile` |
+
+3. Copy the **Client ID**.
+
+---
+
+## 3. Local development
+
+```sh
+git clone https://github.com/StraySignal/dstash-panel.git
+cd dstash-panel
+cp .env.example .env
+```
+
+Edit `.env` and fill in your client IDs:
+
+```env
+VITE_DS_CLIENT_ID=your-diapstash-client-id
+VITE_CHASTER_CLIENT_ID=your-chaster-client-id   # optional
+```
+
+Then run the dev server:
+
+```sh
+npm install
+npm run dev
+```
+
+Open <http://localhost:5173/> and click **Sign in**.
+
+The admin panel is at <http://localhost:5173/admin> (gear icon in the top-right).
+
+---
+
+## 4. Production deployment (self-hosted)
+
+Build and run the production server:
+
+```sh
+npm run build
+npm run serve
+```
+
+This starts two HTTP listeners:
+
+| Port | Access |
+|---|---|
+| `5173` | Public — serves the panel, `/admin` returns 404 |
+| `5174` | Admin — full access including settings |
+
+Expose port `5173` via your reverse proxy or firewall. Keep `5174` local-only.
+
+Ports can be overridden with environment variables:
+
+```sh
+PUBLIC_PORT=80 ADMIN_PORT=8080 npm run serve
+```
+
+---
+
+## 5. Server install (Proxmox LXC or any Debian/Ubuntu container)
+
+Run this one-liner as root inside the container:
+
+```sh
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/StraySignal/dstash-panel/develop/install.sh)"
+```
+
+The installer will:
+
+- Install Node.js 20 LTS, git, and dependencies via apt
+- Clone the repo to `/opt/dstash-panel`
+- Prompt for your OAuth client IDs (with a reminder of the exact redirect URL to register)
+- Build the app
+- Install and start a `systemd` service (`dstash-panel`)
+- Add a login status banner showing whether the service is running
+- Install a `dstash-update` command for pulling future updates
+
+**To update after install:**
+
+```sh
+dstash-update
+```
+
+This stops the service, pulls the latest from `develop`, rebuilds, and restarts. Your `.env` is preserved.
+
+---
+
+## Project structure
+
+| File | Purpose |
+|---|---|
+| `src/main.ts` | Boot, routing, view rendering |
+| `src/oauth.ts` | DiapStash PKCE flow + token storage |
+| `src/chaster.ts` | Chaster OAuth + lock fetching |
+| `src/api.ts` | DiapStash API client + type-name cache |
+| `src/feed.ts` | Feed rendering |
+| `src/settings.ts` | Settings read/write (localStorage) |
+| `src/streak.ts` | Streak calculation |
+| `src/punishment.ts` | Punishment calculation |
+| `server.js` | Dual-port production HTTP server |
+| `install.sh` | Server installer script |
