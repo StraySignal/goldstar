@@ -132,6 +132,12 @@ export function getChangeCacheSyncedAt(): number | null {
   return loadChangeCache()?.syncedAt ?? null;
 }
 
+// Returns cached changes immediately without any API call.
+// Returns null only if there is no cache at all (first ever load).
+export function getCachedChanges(): Change[] | null {
+  return loadChangeCache()?.changes ?? null;
+}
+
 // Fetches only changes not already in the local cache (incremental sync).
 // Stops paginating as soon as it encounters a change ID already cached.
 // Pass force=true to bypass the cache and re-fetch everything.

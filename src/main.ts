@@ -1,4 +1,4 @@
-import { AuthRequiredError, fetchChanges, fetchAllChanges, clearChangeCache, getChangeCacheSyncedAt } from "./api";
+import { AuthRequiredError, fetchAllChanges, getCachedChanges, clearChangeCache, getChangeCacheSyncedAt } from "./api";
 import { clearTokens, handleCallback, loadTokens, startLogin } from "./oauth";
 import { renderFeed } from "./feed";
 import {
@@ -7,6 +7,7 @@ import {
   getStreakBreakValue, getStreakBreakUnit, setStreakBreak,
   getPunishmentValue, getPunishmentUnit, setPunishment, getPunishmentMs,
   getShowLongestStreak, setShowLongestStreak,
+  getSyncIntervalMinutes, setSyncIntervalMinutes,
 } from "./settings";
 import { calculateStreaks, formatStreakDuration } from "./streak";
 import {
@@ -18,6 +19,21 @@ import {
 import { calculatePunishment } from "./punishment";
 
 const app = document.getElementById("app")!;
+
+// ── Background sync timer ─────────────────────────────────────────────────────
+
+let syncTimer: ReturnType<typeof setInterval> | null = null;
+
+function startSyncTimer() {
+  if (syncTimer) clearInterval(syncTimer);
+  const ms = getSyncIntervalMinutes() * 60_000;
+  syncTimer = setInterval(async () => {
+    try {
+      await fetchAllChanges();
+      if (location.pathname !== "/admin") void loadFeed();
+    } catch { /* silent background error */ }
+  }, ms);
+};
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
 
@@ -87,6 +103,8 @@ function renderPanel() {
       <div id="lock-timeline"></div>
     </div>
   `;
+  startSyncTimer();
+
   app.querySelector<HTMLAnchorElement>(".admin-link")!.addEventListener("click", (e) => {
     e.preventDefault();
     history.pushState(null, "", "/admin");
@@ -214,24 +232,34 @@ async function loadFeed() {
   if (!status || !feed) return;
 
   status.classList.remove("error");
-  status.textContent = "Loading…";
 
   try {
-    const [page, allChanges, locks] = await Promise.all([
-      fetchChanges({ size: getDisplayCount() }),
-      fetchAllChanges(),
-      loadChasterTokens()
-        ? fetchAllLocks().catch(() => null as ChasterLock[] | null)
-        : Promise.resolve(null as ChasterLock[] | null),
-    ]);
+    // Use cache; only hit the API on first-ever load when cache is empty
+    let allChanges = getCachedChanges();
+    if (!allChanges) {
+      status.textContent = "Fetching history for the first time…";
+      allChanges = await fetchAllChanges();
+    }
 
-    status.textContent = `${page.count} of ${page.totalCount} changes`;
+    const displayCount = getDisplayCount();
+    const displayData = allChanges.slice(0, displayCount);
+
+    const locks = loadChasterTokens()
+      ? await fetchAllLocks().catch(() => null as ChasterLock[] | null)
+      : null;
+
+    const syncedAt = getChangeCacheSyncedAt();
+    const syncedStr = syncedAt
+      ? new Intl.DateTimeFormat(undefined, { timeStyle: "short" }).format(new Date(syncedAt))
+      : "never";
+    status.textContent = `${displayData.length} of ${allChanges.length} changes · synced ${syncedStr}`;
+
     renderStreakBanner(allChanges);
     renderPunishmentBanner(allChanges, locks);
     renderLockTimeline(locks);
 
     const thresholdMs = getStreakBreakHours() * 3_600_000;
-    await renderFeed(feed, page.data, {
+    await renderFeed(feed, displayData, {
       punishmentPerInfractionMs: getPunishmentMs() > 0 ? getPunishmentMs() : undefined,
       streakBreakThresholdMs: thresholdMs,
     });
@@ -267,9 +295,17 @@ function renderAdmin() {
             const t = getChangeCacheSyncedAt();
             return t ? `<p class="muted" style="font-size:0.8em">Last synced: ${new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(t))}</p>` : "";
           })()}
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
             <button id="refresh-btn" class="primary">Sync new changes</button>
             <button id="repull-btn" class="danger">Re-pull full history</button>
+          </div>
+          <div class="setting-row">
+            <label class="setting-label" for="sync-interval">Auto-sync every</label>
+            <div class="setting-control">
+              <input id="sync-interval" type="number" min="1" max="60" class="setting-input" value="${getSyncIntervalMinutes()}" />
+              <span style="line-height:2;white-space:nowrap">min</span>
+              <button id="save-sync-interval" class="primary">Save</button>
+            </div>
           </div>
         </div>
       </div>
@@ -364,6 +400,7 @@ function renderAdmin() {
     history.pushState(null, "", "/");
     renderPanel();
     void loadFeed();
+    startSyncTimer();
   });
 
   app.querySelector<HTMLButtonElement>("#refresh-btn")!.addEventListener("click", async () => {
@@ -389,6 +426,16 @@ function renderAdmin() {
       btn.textContent = "Error";
     }
     setTimeout(() => { btn.textContent = "Re-pull full history"; btn.disabled = false; }, 2000);
+  });
+
+  const saveSyncIntervalBtn = app.querySelector<HTMLButtonElement>("#save-sync-interval")!;
+  saveSyncIntervalBtn.addEventListener("click", () => {
+    const n = parseInt(app.querySelector<HTMLInputElement>("#sync-interval")!.value, 10);
+    if (!Number.isFinite(n) || n < 1) return;
+    setSyncIntervalMinutes(n);
+    startSyncTimer();
+    saveSyncIntervalBtn.textContent = "Saved!";
+    setTimeout(() => { saveSyncIntervalBtn.textContent = "Save"; }, 1500);
   });
 
   app.querySelector<HTMLButtonElement>("#logout-btn")!.addEventListener("click", () => {
