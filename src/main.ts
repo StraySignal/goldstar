@@ -349,14 +349,6 @@ function renderAdmin() {
         </div>
       </div>
 
-      <div class="admin-card admin-card--placeholder">
-        <div class="admin-card-icon">🔔</div>
-        <div class="admin-card-body">
-          <h2>Notifications</h2>
-          <p>Coming soon — set up alerts and reminders.</p>
-        </div>
-      </div>
-
     </section>
   `;
 
