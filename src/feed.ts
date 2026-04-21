@@ -1,5 +1,7 @@
 import type { Change, ChangeDiaper, TypeRef } from "./api";
 import { resolveType } from "./api";
+import type { PanelEvent } from "./events";
+import { formatEventDelta } from "./events";
 
 const GAP_MIN_PX = 20;
 const GAP_MAX_PX = 100;
@@ -8,6 +10,7 @@ const NO_DIAPER_THRESHOLD_MS = 30 * 60 * 1000; // 30 min
 export interface FeedOptions {
   punishmentPerInfractionMs?: number;
   streakBreakThresholdMs?: number;
+  events?: PanelEvent[];
 }
 
 export async function renderFeed(container: HTMLElement, changes: Change[], opts: FeedOptions = {}): Promise<void> {
@@ -56,8 +59,27 @@ export async function renderFeed(container: HTMLElement, changes: Change[], opts
   const breakThresholdMs = opts.streakBreakThresholdMs ?? NO_DIAPER_THRESHOLD_MS;
   const punishmentMs = opts.punishmentPerInfractionMs;
 
+  // Sort events newest-first; each will be injected once at its natural position.
+  const allEvents = [...(opts.events ?? [])].sort((a, b) => b.triggeredAt - a.triggeredAt);
+  const usedEventIds = new Set<string>();
+
+  function appendEventsInRange(parent: HTMLElement, startMs: number, endMs: number) {
+    for (const ev of allEvents) {
+      if (usedEventIds.has(ev.id)) continue;
+      if (ev.triggeredAt >= startMs && ev.triggeredAt <= endMs) {
+        parent.appendChild(renderConnector(GAP_MIN_PX));
+        parent.appendChild(renderEventItem(ev));
+        usedEventIds.add(ev.id);
+      }
+    }
+  }
+
   const timeline = document.createElement("div");
   timeline.className = "timeline";
+
+  // Events newer than the most recent displayed change go at the top.
+  const latestStart = changes[0].startTime ? new Date(changes[0].startTime).getTime() : Date.now();
+  appendEventsInRange(timeline, latestStart, Date.now());
 
   // If the most recent change has already ended, show an ongoing no-diaper at the top
   const latestEnd = changes[0].endTime ? new Date(changes[0].endTime).getTime() : null;
@@ -66,6 +88,8 @@ export async function renderFeed(container: HTMLElement, changes: Change[], opts
     const infPunishment = (punishmentMs && ongoingMs >= breakThresholdMs) ? punishmentMs : undefined;
     timeline.appendChild(renderNoDiaperItem(ongoingMs, true, infPunishment));
     timeline.appendChild(renderConnector(GAP_MIN_PX));
+    // Events between latestEnd and latestStart (i.e. during the current gap)
+    appendEventsInRange(timeline, latestEnd, latestStart - 1);
   }
 
   for (let i = 0; i < segments.length; i++) {
@@ -88,8 +112,18 @@ export async function renderFeed(container: HTMLElement, changes: Change[], opts
       timeline.appendChild(fallback);
     }
 
+    // Events that triggered during this change's wearing window
+    if (change.startTime && change.endTime) {
+      const cStart = new Date(change.startTime).getTime();
+      const cEnd   = new Date(change.endTime).getTime();
+      appendEventsInRange(timeline, cStart, cEnd);
+    }
+
     if (!isLast) {
-      const nextGap = segments[i + 1].noDiaperAfterMs;
+      const nextGap  = segments[i + 1].noDiaperAfterMs;
+      const olderEnd = changes[i + 1].endTime ? new Date(changes[i + 1].endTime!).getTime() : null;
+      const thiStart = change.startTime ? new Date(change.startTime).getTime() : null;
+
       if (nextGap > NO_DIAPER_THRESHOLD_MS) {
         const infPunishment = (punishmentMs && nextGap >= breakThresholdMs) ? punishmentMs : undefined;
         timeline.appendChild(renderConnector(GAP_MIN_PX));
@@ -98,10 +132,61 @@ export async function renderFeed(container: HTMLElement, changes: Change[], opts
       } else {
         timeline.appendChild(renderConnector(gapHeight(nextGap)));
       }
+
+      // Events in the gap between this (newer) and the next (older) change
+      if (olderEnd !== null && thiStart !== null) {
+        appendEventsInRange(timeline, olderEnd, thiStart);
+      }
     }
   }
 
+  // Any remaining events (older than the oldest displayed change) go at the bottom
+  for (const ev of allEvents) {
+    if (usedEventIds.has(ev.id)) continue;
+    timeline.appendChild(renderConnector(GAP_MIN_PX));
+    timeline.appendChild(renderEventItem(ev));
+    usedEventIds.add(ev.id);
+  }
+
   container.replaceChildren(timeline);
+}
+
+function renderEventItem(ev: PanelEvent): HTMLElement {
+  const item = document.createElement("div");
+  item.className = "tl-item tl-item--event";
+
+  const dot = document.createElement("span");
+  const isPunishment = ev.type.startsWith("punishment_");
+  const isInfo       = ev.deltaMs === 0;
+  dot.className = `tl-dot tl-dot--event${isPunishment ? " tl-dot--punishment" : isInfo ? " tl-dot--info" : " tl-dot--reward"}`;
+  item.appendChild(dot);
+
+  const card = document.createElement("article");
+  card.className = `event-card${isPunishment ? " event-card--punishment" : isInfo ? " event-card--info" : " event-card--reward"}`;
+
+  const icon = isPunishment ? "⚠️" : isInfo ? "🏆" : "✨";
+  const delta = formatEventDelta(ev.deltaMs);
+  const d = new Date(ev.triggeredAt);
+  const dateStr = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(d);
+  const statusTag = ev.error
+    ? `<span class="event-status event-status--error">failed</span>`
+    : !ev.applied && ev.deltaMs !== 0
+      ? `<span class="event-status event-status--pending">pending</span>`
+      : "";
+
+  card.innerHTML = `
+    <span class="event-icon">${icon}</span>
+    <div class="event-body">
+      <span class="event-desc">${escape(ev.description)}</span>
+      ${delta ? `<span class="event-delta">${escape(delta)}</span>` : ""}
+    </div>
+    <div class="event-meta">
+      <span class="event-time">${dateStr}</span>
+      ${statusTag}
+    </div>
+  `;
+  item.appendChild(card);
+  return item;
 }
 
 function renderConnector(heightPx: number): HTMLElement {

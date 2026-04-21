@@ -207,6 +207,58 @@ export async function fetchAllLocks(): Promise<ChasterLock[]> {
   return [];
 }
 
+// ── Write API ─────────────────────────────────────────────────────────────────
+
+export async function createDstashLock(): Promise<string> {
+  const token = await getChasterAccessToken();
+  if (!token) throw new Error("Not authenticated with Chaster");
+
+  const res = await fetch(`${BASE_URL}/locks`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({
+      title: "dstash panel",
+      duration: 3600,
+      isNominal: false,
+      password: null,
+      combination: null,
+      maxLimitDuration: null,
+      hideTimeLogs: false,
+      isHidden: false,
+      requirements: { requireApp: false },
+      extensions: [],
+      sharedLockId: null,
+    }),
+  });
+
+  if (!res.ok) throw new Error(`Failed to create lock: ${res.status} ${await res.text()}`);
+  const data = await res.json() as { _id?: string; id?: string };
+  const id = data._id ?? data.id;
+  if (!id) throw new Error("No lock ID returned from Chaster");
+  return id;
+}
+
+export async function updateLockTime(lockId: string, deltaSeconds: number): Promise<void> {
+  const token = await getChasterAccessToken();
+  if (!token) throw new Error("Not authenticated with Chaster");
+
+  const res = await fetch(`${BASE_URL}/locks/${lockId}/update-time`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({ duration: deltaSeconds }),
+  });
+
+  if (!res.ok) throw new Error(`Failed to update lock time: ${res.status} ${await res.text()}`);
+}
+
 export function lockDurationMs(lock: ChasterLock): number {
   if (lock.totalDuration && lock.totalDuration > 0) return lock.totalDuration * 1000;
   const start = new Date(lock.startDate).getTime();

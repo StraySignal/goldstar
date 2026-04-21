@@ -928,3 +928,143 @@ button.danger:hover {
     gap: 4px;
   }
 }
+
+/* ── Admin section headers ───────────────────────────────────────────────────── */
+
+.admin-section-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.7em;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+  padding: 24px 0 8px;
+  border-top: 1px solid var(--border);
+  margin-top: 8px;
+}
+.admin-section-header:first-child {
+  border-top: none;
+  margin-top: 0;
+  padding-top: 0;
+}
+.admin-section-toggle {
+  margin-left: auto;
+}
+
+/* ── Admin card: vacation active ─────────────────────────────────────────────── */
+
+.admin-card--vacation {
+  border-color: #6a5a2a;
+  background: linear-gradient(135deg, var(--bg-elev) 80%, #2a2010);
+}
+
+/* ── Setting helpers ─────────────────────────────────────────────────────────── */
+
+.setting-unit {
+  line-height: 2;
+  white-space: nowrap;
+  color: var(--fg-muted);
+  font-size: 0.9em;
+}
+.setting-section-label {
+  font-size: 0.8em;
+  font-weight: 700;
+  color: var(--fg-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin: 0 0 8px;
+}
+
+/* ── Event cards (timeline) ──────────────────────────────────────────────────── */
+
+.tl-dot--event        { background: var(--fg-muted); border-color: var(--fg-muted); }
+.tl-dot--punishment   { background: #b03030; border-color: #b03030; }
+.tl-dot--reward       { background: var(--ok); border-color: var(--ok); }
+.tl-dot--info         { background: var(--accent); border-color: var(--accent); }
+
+.event-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  font-size: 0.88em;
+  flex-wrap: wrap;
+}
+.event-card--punishment { border-color: #5a2020; background: #200e0e; }
+.event-card--reward     { border-color: #1a4a2a; background: #0e200e; }
+.event-card--info       { border-color: #4a4010; background: #1e1a08; }
+
+.event-icon { font-size: 1.1em; flex-shrink: 0; }
+
+.event-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.event-desc { color: var(--fg); font-weight: 600; }
+.event-delta {
+  font-size: 0.85em;
+  color: var(--fg-muted);
+}
+.event-card--punishment .event-delta { color: #ff9090; }
+.event-card--reward     .event-delta { color: var(--ok); }
+
+.event-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.event-time { font-size: 0.8em; color: var(--fg-muted); }
+
+.event-status {
+  font-size: 0.75em;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.event-status--ok      { background: #1a3a1a; color: var(--ok); }
+.event-status--pending { background: #2a2a0a; color: var(--accent); }
+.event-status--error   { background: #3a0a0a; color: var(--danger); }
+
+/* ── Event log (admin panel) ─────────────────────────────────────────────────── */
+
+.event-log {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px;
+}
+.event-log-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 0.82em;
+  flex-wrap: wrap;
+}
+.event-log-row--punishment { background: #1a0808; }
+.event-log-row--reward     { background: #081a0a; }
+.event-log-row--info       { background: #1a1808; }
+
+.event-log-row .event-desc  { flex: 1; min-width: 120px; }
+.event-log-row .event-delta { color: var(--fg-muted); white-space: nowrap; }
+.event-log-row--punishment .event-delta { color: #ff9090; }
+.event-log-row--reward     .event-delta { color: var(--ok); }
+.event-log-row .event-time  { color: var(--fg-muted); white-space: nowrap; margin-left: auto; }
+.event-log-row .event-icon  { flex-shrink: 0; }
