@@ -79,3 +79,17 @@ export function getShowLongestStreak(): boolean {
 export function setShowLongestStreak(v: boolean): void {
   localStorage.setItem(SHOW_LONGEST_STREAK_KEY, String(v));
 }
+
+const SYNC_INTERVAL_KEY = "dstash:syncIntervalMinutes";
+const DEFAULT_SYNC_INTERVAL = 5;
+
+export function getSyncIntervalMinutes(): number {
+  const raw = localStorage.getItem(SYNC_INTERVAL_KEY);
+  if (!raw) return DEFAULT_SYNC_INTERVAL;
+  const n = parseInt(raw, 10);
+  return Number.isFinite(n) && n >= 1 ? n : DEFAULT_SYNC_INTERVAL;
+}
+
+export function setSyncIntervalMinutes(n: number): void {
+  localStorage.setItem(SYNC_INTERVAL_KEY, String(n));
+}
