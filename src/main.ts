@@ -45,7 +45,7 @@ async function boot() {
 }
 
 function route() {
-  if (location.hash === "#admin") {
+  if (location.pathname === "/admin") {
     renderAdmin();
   } else {
     renderPanel();
@@ -53,7 +53,7 @@ function route() {
   }
 }
 
-window.addEventListener("hashchange", () => {
+window.addEventListener("popstate", () => {
   if (!loadTokens()) { renderLogin(); return; }
   route();
 });
@@ -77,7 +77,7 @@ function renderPanel() {
   app.innerHTML = `
     <header class="topbar">
       <h1>Recent changes</h1>
-      <a href="#admin" class="admin-link" title="Admin panel">⚙</a>
+      <a href="/admin" class="admin-link" title="Admin panel">⚙</a>
     </header>
     <div id="streak-banner"></div>
     <div id="punishment-banner"></div>
@@ -87,6 +87,11 @@ function renderPanel() {
       <div id="lock-timeline"></div>
     </div>
   `;
+  app.querySelector<HTMLAnchorElement>(".admin-link")!.addEventListener("click", (e) => {
+    e.preventDefault();
+    history.pushState(null, "", "/admin");
+    renderAdmin();
+  });
 }
 
 // ── Streak banner ─────────────────────────────────────────────────────────────
@@ -246,7 +251,7 @@ function renderAdmin() {
   app.innerHTML = `
     <header class="topbar topbar--admin">
       <div class="topbar-left">
-        <a href="#" class="back-link">← Back</a>
+        <a href="/" class="back-link">← Back</a>
         <h1>Admin</h1>
       </div>
     </header>
@@ -355,6 +360,13 @@ function renderAdmin() {
     </section>
   `;
 
+  app.querySelector<HTMLAnchorElement>(".back-link")!.addEventListener("click", (e) => {
+    e.preventDefault();
+    history.pushState(null, "", "/");
+    renderPanel();
+    void loadFeed();
+  });
+
   app.querySelector<HTMLButtonElement>("#refresh-btn")!.addEventListener("click", async () => {
     const btn = app.querySelector<HTMLButtonElement>("#refresh-btn")!;
     btn.disabled = true; btn.textContent = "Refreshing…";
@@ -369,7 +381,7 @@ function renderAdmin() {
 
   app.querySelector<HTMLButtonElement>("#logout-btn")!.addEventListener("click", () => {
     clearTokens();
-    location.hash = "";
+    history.pushState(null, "", "/");
     renderLogin();
   });
 
