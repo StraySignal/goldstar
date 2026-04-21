@@ -1,7 +1,7 @@
 const AUTH_URL = "https://sso.chaster.app/auth/realms/app/protocol/openid-connect/auth";
 const TOKEN_URL = "https://sso.chaster.app/auth/realms/app/protocol/openid-connect/token";
 const BASE_URL = "https://api.chaster.app";
-const SCOPES = "locks profile";
+const SCOPES = "locks keyholder profile";
 const STORAGE_KEY = "chaster.tokens";
 const PKCE_KEY = "chaster.pkce";
 
@@ -213,7 +213,21 @@ export async function createDstashLock(): Promise<string> {
   const token = await getChasterAccessToken();
   if (!token) throw new Error("Not authenticated with Chaster");
 
-  const res = await fetch(`${BASE_URL}/locks`, {
+  // Step 1: create a combination code (required before creating a lock)
+  const codeRes = await fetch(`${BASE_URL}/combinations/code`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({ code: "0000" }),
+  });
+  if (!codeRes.ok) throw new Error(`Failed to create combination: ${codeRes.status} ${await codeRes.text()}`);
+  const { combinationId } = await codeRes.json() as { combinationId: string };
+
+  // Step 2: create the lock referencing the combination
+  const lockRes = await fetch(`${BASE_URL}/locks`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -221,22 +235,22 @@ export async function createDstashLock(): Promise<string> {
       Accept: "application/json",
     },
     body: JSON.stringify({
-      title: "dstash panel",
-      duration: 3600,
-      isNominal: false,
-      password: null,
-      combination: null,
+      lockType: "chastity",
+      minDuration: 3600,
+      maxDuration: 3600,
       maxLimitDuration: null,
-      hideTimeLogs: false,
-      isHidden: false,
-      requirements: { requireApp: false },
+      minLimitDuration: null,
+      displayRemainingTime: true,
+      limitLockTime: true,
+      combinationId,
       extensions: [],
-      sharedLockId: null,
+      allowSessionOffer: false,
+      isTestLock: false,
+      hideTimeLogs: false,
     }),
   });
-
-  if (!res.ok) throw new Error(`Failed to create lock: ${res.status} ${await res.text()}`);
-  const data = await res.json() as { _id?: string; id?: string };
+  if (!lockRes.ok) throw new Error(`Failed to create lock: ${lockRes.status} ${await lockRes.text()}`);
+  const data = await lockRes.json() as { _id?: string; id?: string };
   const id = data._id ?? data.id;
   if (!id) throw new Error("No lock ID returned from Chaster");
   return id;
