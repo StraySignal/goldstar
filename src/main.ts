@@ -1,4 +1,4 @@
-import { AuthRequiredError, fetchChanges, fetchAllChanges } from "./api";
+import { AuthRequiredError, fetchChanges, fetchAllChanges, clearChangeCache, getChangeCacheSyncedAt } from "./api";
 import { clearTokens, handleCallback, loadTokens, startLogin } from "./oauth";
 import { renderFeed } from "./feed";
 import {
@@ -261,9 +261,16 @@ function renderAdmin() {
       <div class="admin-card">
         <div class="admin-card-icon">🔄</div>
         <div class="admin-card-body">
-          <h2>Refresh feed</h2>
-          <p>Reload the latest changes from DiapStash.</p>
-          <button id="refresh-btn" class="primary">Refresh now</button>
+          <h2>Sync changes</h2>
+          <p>Only new changes since the last sync are fetched. Use <em>Re-pull full history</em> if you need to rebuild the local cache from scratch.</p>
+          ${(() => {
+            const t = getChangeCacheSyncedAt();
+            return t ? `<p class="muted" style="font-size:0.8em">Last synced: ${new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(t))}</p>` : "";
+          })()}
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button id="refresh-btn" class="primary">Sync new changes</button>
+            <button id="repull-btn" class="danger">Re-pull full history</button>
+          </div>
         </div>
       </div>
 
@@ -361,14 +368,27 @@ function renderAdmin() {
 
   app.querySelector<HTMLButtonElement>("#refresh-btn")!.addEventListener("click", async () => {
     const btn = app.querySelector<HTMLButtonElement>("#refresh-btn")!;
-    btn.disabled = true; btn.textContent = "Refreshing…";
+    btn.disabled = true; btn.textContent = "Syncing…";
     try {
-      await fetchChanges({ size: getDisplayCount() });
-      btn.textContent = "Done!";
+      const all = await fetchAllChanges();
+      btn.textContent = `Done — ${all.length} changes cached`;
     } catch {
       btn.textContent = "Error";
     }
-    setTimeout(() => { btn.textContent = "Refresh now"; btn.disabled = false; }, 1500);
+    setTimeout(() => { btn.textContent = "Sync new changes"; btn.disabled = false; }, 2000);
+  });
+
+  app.querySelector<HTMLButtonElement>("#repull-btn")!.addEventListener("click", async () => {
+    const btn = app.querySelector<HTMLButtonElement>("#repull-btn")!;
+    btn.disabled = true; btn.textContent = "Re-pulling…";
+    try {
+      clearChangeCache();
+      const all = await fetchAllChanges({ force: true });
+      btn.textContent = `Done — ${all.length} changes`;
+    } catch {
+      btn.textContent = "Error";
+    }
+    setTimeout(() => { btn.textContent = "Re-pull full history"; btn.disabled = false; }, 2000);
   });
 
   app.querySelector<HTMLButtonElement>("#logout-btn")!.addEventListener("click", () => {

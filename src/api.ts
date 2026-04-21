@@ -99,17 +99,69 @@ export async function fetchChanges(opts: { size?: number; page?: number } = {}):
   return res.json();
 }
 
-export async function fetchAllChanges(): Promise<Change[]> {
-  const PAGE_SIZE = 100;
-  const all: Change[] = [];
-  let page = 0;
-  while (true) {
-    const result = await fetchChanges({ size: PAGE_SIZE, page });
-    all.push(...result.data);
-    if (all.length >= result.totalCount || result.data.length < PAGE_SIZE) break;
-    page++;
+// ── Change cache ──────────────────────────────────────────────────────────────
+
+const CHANGE_CACHE_KEY = "dstash.changes.cache";
+
+interface ChangeCache {
+  changes: Change[];
+  syncedAt: number;
+}
+
+function loadChangeCache(): ChangeCache | null {
+  try {
+    const raw = localStorage.getItem(CHANGE_CACHE_KEY);
+    return raw ? (JSON.parse(raw) as ChangeCache) : null;
+  } catch {
+    return null;
   }
-  return all;
+}
+
+function saveChangeCache(changes: Change[]): void {
+  localStorage.setItem(
+    CHANGE_CACHE_KEY,
+    JSON.stringify({ changes, syncedAt: Date.now() } satisfies ChangeCache),
+  );
+}
+
+export function clearChangeCache(): void {
+  localStorage.removeItem(CHANGE_CACHE_KEY);
+}
+
+export function getChangeCacheSyncedAt(): number | null {
+  return loadChangeCache()?.syncedAt ?? null;
+}
+
+// Fetches only changes not already in the local cache (incremental sync).
+// Stops paginating as soon as it encounters a change ID already cached.
+// Pass force=true to bypass the cache and re-fetch everything.
+export async function fetchAllChanges(opts: { force?: boolean } = {}): Promise<Change[]> {
+  const PAGE_SIZE = 100;
+  const cached = opts.force ? null : loadChangeCache();
+  const cachedIds = cached ? new Set(cached.changes.map(c => c.id)) : null;
+
+  const newChanges: Change[] = [];
+  let page = 0;
+  let reachedOverlap = false;
+
+  while (!reachedOverlap) {
+    const result = await fetchChanges({ size: PAGE_SIZE, page });
+    for (const change of result.data) {
+      if (cachedIds?.has(change.id)) { reachedOverlap = true; break; }
+      newChanges.push(change);
+    }
+    if (!reachedOverlap && result.data.length < PAGE_SIZE) break;
+    if (!reachedOverlap) page++;
+  }
+
+  const merged = cached ? [...newChanges, ...cached.changes] : newChanges;
+
+  // Deduplicate (guards against page-boundary overlaps)
+  const seen = new Set<number>();
+  const deduped = merged.filter(c => !seen.has(c.id) && seen.add(c.id));
+
+  saveChangeCache(deduped);
+  return deduped;
 }
 
 const typeCache = new Map<number, TypeRef | null>();
