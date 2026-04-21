@@ -213,7 +213,13 @@ export async function createDstashLock(): Promise<string> {
   const token = await getChasterAccessToken();
   if (!token) throw new Error("Not authenticated with Chaster");
 
-  // Step 1: create a combination code (required before creating a lock)
+  // Step 1: create a combination code (required before creating a lock).
+  // Use a random alphanumeric code — short numeric strings like "0000" can
+  // trigger Chaster's server-side validation and return 500.
+  const code = Array.from(crypto.getRandomValues(new Uint8Array(6)))
+    .map(b => "0123456789abcdefghjkmnpqrstvwxyz"[b % 32])
+    .join("");
+
   const codeRes = await fetch(`${BASE_URL}/combinations/code`, {
     method: "POST",
     headers: {
@@ -221,12 +227,13 @@ export async function createDstashLock(): Promise<string> {
       "Content-Type": "application/json",
       Accept: "application/json",
     },
-    body: JSON.stringify({ code: "0000" }),
+    body: JSON.stringify({ code }),
   });
   if (!codeRes.ok) throw new Error(`Failed to create combination: ${codeRes.status} ${await codeRes.text()}`);
   const { combinationId } = await codeRes.json() as { combinationId: string };
 
-  // Step 2: create the lock referencing the combination
+  // Step 2: create the lock referencing the combination.
+  // Nullable optional fields are omitted rather than passed as null.
   const lockRes = await fetch(`${BASE_URL}/locks`, {
     method: "POST",
     headers: {
@@ -238,8 +245,6 @@ export async function createDstashLock(): Promise<string> {
       lockType: "chastity",
       minDuration: 3600,
       maxDuration: 3600,
-      maxLimitDuration: null,
-      minLimitDuration: null,
       displayRemainingTime: true,
       limitLockTime: true,
       combinationId,
