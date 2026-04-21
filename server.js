@@ -39,6 +39,14 @@ function makeHandler(allowAdmin) {
       return;
     }
 
+    // On the admin server, landing on / redirects to /admin so the
+    // admin subdomain goes straight to the settings panel.
+    if (allowAdmin && pathname === "/") {
+      res.writeHead(302, { Location: "/admin" });
+      res.end();
+      return;
+    }
+
     const filePath = join(distPath, pathname);
     const isFile = existsSync(filePath) && !statSync(filePath).isDirectory();
     serveFile(isFile ? filePath : join(distPath, "index.html"), res);
