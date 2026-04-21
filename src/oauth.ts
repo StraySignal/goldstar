@@ -62,6 +62,12 @@ export function clearTokens() {
 }
 
 export async function startLogin(): Promise<void> {
+  if (!crypto?.subtle) {
+    throw new Error(
+      "HTTPS required — crypto.subtle is unavailable over plain HTTP. " +
+      "Access the panel via HTTPS, or see the README for server setup instructions."
+    );
+  }
   const verifier = randomString(48);
   const challenge = b64url(await sha256(verifier));
   const state = randomString(16);
