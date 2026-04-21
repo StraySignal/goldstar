@@ -41,8 +41,10 @@ function makeHandler(allowAdmin) {
 
     // On the admin server, landing on / redirects to /admin so the
     // admin subdomain goes straight to the settings panel.
+    // Preserve the query string so OAuth callbacks (?code=&state=) survive.
     if (allowAdmin && pathname === "/") {
-      res.writeHead(302, { Location: "/admin" });
+      const search = new URL(req.url, "http://localhost").search;
+      res.writeHead(302, { Location: "/admin" + search });
       res.end();
       return;
     }
