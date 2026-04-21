@@ -111,9 +111,13 @@ configure() {
   local chaster_id=""
   read -rp "  Chaster client ID (leave blank to skip): " chaster_id
 
+  local chaster_secret=""
+  [[ -n "$chaster_id" ]] && read -rp "  Chaster client secret: " chaster_secret
+
   {
     echo "VITE_DS_CLIENT_ID=${ds_id}"
     [[ -n "$chaster_id" ]] && echo "VITE_CHASTER_CLIENT_ID=${chaster_id}"
+    [[ -n "$chaster_secret" ]] && echo "VITE_CHASTER_CLIENT_SECRET=${chaster_secret}"
   } > "$INSTALL_DIR/.env"
 
   msg_ok "Configuration saved to $INSTALL_DIR/.env"

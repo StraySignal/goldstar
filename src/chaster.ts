@@ -51,6 +51,10 @@ function clientId(): string {
   return id;
 }
 
+function clientSecret(): string | null {
+  return import.meta.env.VITE_CHASTER_CLIENT_SECRET ?? null;
+}
+
 function redirectUri(): string {
   return `${location.origin}/`;
 }
@@ -117,6 +121,8 @@ export async function handleChasterCallback(): Promise<boolean> {
     client_id: clientId(),
     code_verifier: pkce.verifier,
   });
+  const secret = clientSecret();
+  if (secret) body.append("client_secret", secret);
 
   const res = await fetch(TOKEN_URL, {
     method: "POST",
