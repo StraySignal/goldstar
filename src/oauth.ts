@@ -100,8 +100,8 @@ export async function handleCallback(): Promise<TokenSet | null> {
   if (!code) return null;
 
   const raw = sessionStorage.getItem(PKCE_KEY);
+  if (!raw) return null; // no DiapStash PKCE state — this is a Chaster callback
   sessionStorage.removeItem(PKCE_KEY);
-  if (!raw) throw new Error("Missing PKCE state (session was cleared?)");
   const pkce = JSON.parse(raw) as PkceState;
   if (returnedState !== pkce.state) throw new Error("OAuth state mismatch");
 
