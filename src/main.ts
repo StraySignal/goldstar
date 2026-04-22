@@ -22,12 +22,13 @@ import {
   getMilestoneWindowHours, setMilestoneWindowHours,
   getMilestoneMissPunishmentHours, setMilestoneMissPunishmentHours,
   getVacationStart, getVacationEnd, setVacation, clearVacation, isInVacation,
+  exportSettings, importSettings,
 } from "./settings";
 import { calculateStreaks, formatStreakDuration } from "./streak";
 import {
   loadChasterTokens, clearChasterTokens,
   startChasterLogin, handleChasterCallback,
-  fetchAllLocks, lockStartMs, lockEndMs,
+  fetchAllLocks, createDstashLock, lockStartMs, lockEndMs,
   type ChasterLock,
 } from "./chaster";
 import { calculatePunishment } from "./punishment";
@@ -75,11 +76,29 @@ async function boot() {
   route();
 }
 
-function route() {
+// ── Server settings sync ──────────────────────────────────────────────────────
+
+function pushSettingsToServer(): void {
+  fetch("/api/admin/settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(exportSettings()),
+  }).catch(err => console.warn("Settings push failed:", err));
+}
+
+async function loadServerSettings(): Promise<void> {
+  try {
+    const res = await fetch("/api/admin/settings");
+    if (res.ok) importSettings(await res.json() as Record<string, string>);
+  } catch { /* non-fatal */ }
+}
+
+async function route() {
   if (location.pathname === "/admin") {
     if (!loadTokens()) {
       renderLogin();
     } else {
+      await loadServerSettings();
       renderAdmin();
     }
   } else {
@@ -318,10 +337,16 @@ async function loadFeed() {
       status.textContent = "";
       feed.innerHTML = `
         <div class="not-setup">
-          <p>This panel hasn't been connected to a DiapStash account yet.</p>
-          <p>Visit <a href="/admin">/admin</a> to sign in.</p>
+          <p>This panel hasn't been set up yet.</p>
+          <p>Visit <a href="/admin">/admin</a> to connect your DiapStash account.</p>
         </div>
       `;
+      return;
+    }
+    // Public feed unavailable — show friendly message instead of raw error
+    if (!isAdmin) {
+      status.textContent = "";
+      feed.innerHTML = `<div class="not-setup"><p>No data available yet — check back soon.</p></div>`;
       return;
     }
     status.classList.add("error");
@@ -477,6 +502,7 @@ function renderAdmin() {
             : `<p class="muted">Select one of your active Chaster locks, or paste an ID manually.</p>
                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
                  <button id="load-locks-btn" class="primary">Load my locks</button>
+                 <button id="create-lock-btn" class="primary">Create new lock</button>
                </div>`}
           <div id="lock-picker" style="display:none;margin-top:8px"></div>
           ${!targetLockId ? `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
@@ -738,6 +764,7 @@ function renderAdmin() {
     if (!Number.isFinite(n) || n < 1) return;
     setSyncIntervalMinutes(n);
     startSyncTimer();
+    pushSettingsToServer();
     flash(saveSyncBtn, "Saved!");
   });
 
@@ -751,6 +778,7 @@ function renderAdmin() {
     const n = parseInt(app.querySelector<HTMLInputElement>("#display-count")!.value, 10);
     if (!Number.isFinite(n) || n < 1) return;
     setDisplayCount(n);
+    pushSettingsToServer();
     flash(saveDisplayBtn, "Saved!");
   });
 
@@ -760,17 +788,20 @@ function renderAdmin() {
     const unit = app.querySelector<HTMLSelectElement>("#streak-break-unit")!.value === "days" ? "days" : "hours";
     if (!Number.isFinite(n) || n < 0) return;
     setStreakBreak(n, unit);
+    pushSettingsToServer();
     flash(saveStreakBtn, "Saved!");
   });
 
   app.querySelector<HTMLInputElement>("#show-longest-streak")!.addEventListener("change", (e) => {
     setShowLongestStreak((e.target as HTMLInputElement).checked);
+    pushSettingsToServer();
   });
 
   // ── Chaster section toggle ──
   app.querySelector<HTMLInputElement>("#chaster-enabled")!.addEventListener("change", (e) => {
     const enabled = (e.target as HTMLInputElement).checked;
     setChasterEnabled(enabled);
+    pushSettingsToServer();
     const section = app.querySelector<HTMLElement>("#chaster-section");
     if (section) section.style.display = enabled ? "" : "none";
   });
@@ -811,6 +842,7 @@ function renderAdmin() {
         const id  = sel.value;
         if (!id) return;
         setTargetLockId(id);
+        pushSettingsToServer();
         renderAdmin();
       });
       btn.disabled = false; btn.textContent = "Refresh";
@@ -820,8 +852,24 @@ function renderAdmin() {
     }
   });
 
+  app.querySelector<HTMLButtonElement>("#create-lock-btn")?.addEventListener("click", async () => {
+    const btn    = app.querySelector<HTMLButtonElement>("#create-lock-btn")!;
+    const status = app.querySelector<HTMLElement>("#lock-status")!;
+    btn.disabled = true; btn.textContent = "Creating…";
+    try {
+      const id = await createDstashLock();
+      setTargetLockId(id);
+      pushSettingsToServer();
+      renderAdmin();
+    } catch (err) {
+      status.textContent = String(err);
+      btn.disabled = false; btn.textContent = "Create new lock";
+    }
+  });
+
   app.querySelector<HTMLButtonElement>("#clear-lock-btn")?.addEventListener("click", () => {
     clearTargetLockId();
+    pushSettingsToServer();
     renderAdmin();
   });
 
@@ -829,6 +877,7 @@ function renderAdmin() {
     const val = app.querySelector<HTMLInputElement>("#lock-id-input")!.value.trim();
     if (!val) return;
     setTargetLockId(val);
+    pushSettingsToServer();
     renderAdmin();
   });
 
@@ -837,10 +886,12 @@ function renderAdmin() {
     const val = app.querySelector<HTMLInputElement>("#lookback-date")!.value;
     if (!val) return;
     setLookbackStart(new Date(val).getTime());
+    pushSettingsToServer();
     flash(app.querySelector<HTMLButtonElement>("#save-lookback-btn")!, "Saved!");
   });
   app.querySelector<HTMLButtonElement>("#clear-lookback-btn")?.addEventListener("click", () => {
     clearLookbackStart();
+    pushSettingsToServer();
     renderAdmin();
   });
 
@@ -851,17 +902,20 @@ function renderAdmin() {
     const unit = app.querySelector<HTMLSelectElement>("#punishment-unit")!.value === "days" ? "days" : "hours";
     if (!Number.isFinite(n) || n < 0) return;
     setPunishment(n, unit);
+    pushSettingsToServer();
     flash(savePunBtn, "Saved!");
   });
 
   app.querySelector<HTMLInputElement>("#overnight-punishment-enabled")!.addEventListener("change", (e) => {
     setOvernightPunishmentEnabled((e.target as HTMLInputElement).checked);
+    pushSettingsToServer();
   });
   const saveOvernightPunBtn = app.querySelector<HTMLButtonElement>("#save-overnight-punishment")!;
   saveOvernightPunBtn.addEventListener("click", () => {
     const n = parseFloat(app.querySelector<HTMLInputElement>("#overnight-punishment-hours")!.value);
     if (!Number.isFinite(n) || n < 0) return;
     setOvernightPunishmentHours(n);
+    pushSettingsToServer();
     flash(saveOvernightPunBtn, "Saved!");
   });
 
@@ -870,12 +924,14 @@ function renderAdmin() {
     const n = parseFloat(app.querySelector<HTMLInputElement>("#milestone-miss-hours")!.value);
     if (!Number.isFinite(n) || n < 0) return;
     setMilestoneMissPunishmentHours(n);
+    pushSettingsToServer();
     flash(saveMissPunBtn, "Saved!");
   });
 
   // ── Rewards ──
   app.querySelector<HTMLInputElement>("#streak-reward-enabled")!.addEventListener("change", (e) => {
     setStreakRewardEnabled((e.target as HTMLInputElement).checked);
+    pushSettingsToServer();
   });
   const saveStreakRewBtn = app.querySelector<HTMLButtonElement>("#save-streak-reward")!;
   saveStreakRewBtn.addEventListener("click", () => {
@@ -884,22 +940,26 @@ function renderAdmin() {
     if (!Number.isFinite(days) || days < 1 || !Number.isFinite(hours) || hours < 0) return;
     setStreakRewardDays(days);
     setStreakRewardHours(hours);
+    pushSettingsToServer();
     flash(saveStreakRewBtn, "Saved!");
   });
 
   app.querySelector<HTMLInputElement>("#overnight-reward-enabled")!.addEventListener("change", (e) => {
     setOvernightRewardEnabled((e.target as HTMLInputElement).checked);
+    pushSettingsToServer();
   });
   const saveOvernightRewBtn = app.querySelector<HTMLButtonElement>("#save-overnight-reward")!;
   saveOvernightRewBtn.addEventListener("click", () => {
     const n = parseFloat(app.querySelector<HTMLInputElement>("#overnight-reward-hours")!.value);
     if (!Number.isFinite(n) || n < 0) return;
     setOvernightRewardHours(n);
+    pushSettingsToServer();
     flash(saveOvernightRewBtn, "Saved!");
   });
 
   app.querySelector<HTMLInputElement>("#milestone-enabled")!.addEventListener("change", (e) => {
     setMilestoneEnabled((e.target as HTMLInputElement).checked);
+    pushSettingsToServer();
   });
   const saveMilestoneBtn = app.querySelector<HTMLButtonElement>("#save-milestone")!;
   saveMilestoneBtn.addEventListener("click", () => {
@@ -908,6 +968,7 @@ function renderAdmin() {
     if (!Number.isFinite(days) || days < 1 || !Number.isFinite(hours) || hours < 0) return;
     setMilestoneDays(days);
     setMilestoneWindowHours(hours);
+    pushSettingsToServer();
     flash(saveMilestoneBtn, "Saved!");
   });
 
@@ -916,12 +977,14 @@ function renderAdmin() {
   saveWdayBtn.addEventListener("click", () => {
     setOvernightWeekdayStart(app.querySelector<HTMLInputElement>("#wday-start")!.value);
     setOvernightWeekdayEnd(app.querySelector<HTMLInputElement>("#wday-end")!.value);
+    pushSettingsToServer();
     flash(saveWdayBtn, "Saved!");
   });
   const saveWendBtn = app.querySelector<HTMLButtonElement>("#save-wend-window")!;
   saveWendBtn.addEventListener("click", () => {
     setOvernightWeekendStart(app.querySelector<HTMLInputElement>("#wend-start")!.value);
     setOvernightWeekendEnd(app.querySelector<HTMLInputElement>("#wend-end")!.value);
+    pushSettingsToServer();
     flash(saveWendBtn, "Saved!");
   });
 
@@ -931,10 +994,12 @@ function renderAdmin() {
     const endVal   = app.querySelector<HTMLInputElement>("#vacation-end")!.value;
     if (!startVal || !endVal) return;
     setVacation(new Date(startVal).getTime(), new Date(endVal).getTime());
+    pushSettingsToServer();
     renderAdmin();
   });
   app.querySelector<HTMLButtonElement>("#clear-vacation-btn")?.addEventListener("click", () => {
     clearVacation();
+    pushSettingsToServer();
     renderAdmin();
   });
 

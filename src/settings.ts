@@ -249,3 +249,35 @@ export function isInVacation(atMs = Date.now()): boolean {
   if (!start || !end) return false;
   return atMs >= start && atMs <= end;
 }
+
+// ── Settings export / import (for server-side persistence) ────────────────────
+
+const ALL_SETTINGS_KEYS = [
+  DISPLAY_COUNT_KEY, STREAK_BREAK_VALUE_KEY, STREAK_BREAK_UNIT_KEY,
+  SHOW_LONGEST_STREAK_KEY, SYNC_INTERVAL_KEY, CHASTER_ENABLED_KEY,
+  LOOKBACK_START_KEY, TARGET_LOCK_ID_KEY,
+  OVERNIGHT_WEEKDAY_START_KEY, OVERNIGHT_WEEKDAY_END_KEY,
+  OVERNIGHT_WEEKEND_START_KEY, OVERNIGHT_WEEKEND_END_KEY,
+  OVERNIGHT_REWARD_ENABLED_KEY, OVERNIGHT_REWARD_HOURS_KEY,
+  OVERNIGHT_PUNISHMENT_ENABLED_KEY, OVERNIGHT_PUNISHMENT_HOURS_KEY,
+  STREAK_REWARD_ENABLED_KEY, STREAK_REWARD_DAYS_KEY, STREAK_REWARD_HOURS_KEY,
+  MILESTONE_ENABLED_KEY, MILESTONE_DAYS_KEY, MILESTONE_WINDOW_HOURS_KEY,
+  MILESTONE_MISS_PUNISHMENT_HOURS_KEY, VACATION_START_KEY, VACATION_END_KEY,
+];
+
+export function exportSettings(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of ALL_SETTINGS_KEYS) {
+    const val = localStorage.getItem(key);
+    if (val !== null) out[key] = val;
+  }
+  return out;
+}
+
+export function importSettings(data: Record<string, string>): void {
+  for (const key of ALL_SETTINGS_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(data, key)) {
+      localStorage.setItem(key, data[key]);
+    }
+  }
+}
