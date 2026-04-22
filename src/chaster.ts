@@ -186,15 +186,21 @@ async function getChasterAccessToken(): Promise<string | null> {
 
 // ── API ───────────────────────────────────────────────────────────────────────
 
+function chasterHeaders(token: string, extra?: Record<string, string>): Record<string, string> {
+  const h: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/json",
+    "X-Chaster-Client-Id": clientId(),
+  };
+  const secret = clientSecret();
+  if (secret) h["X-Chaster-Client-Secret"] = secret;
+  return { ...h, ...extra };
+}
+
 async function chasterFetch(path: string): Promise<Response> {
   const token = await getChasterAccessToken();
   if (!token) throw new Error("Not authenticated with Chaster");
-  return fetch(`${BASE_URL}${path}`, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/json",
-    },
-  });
+  return fetch(`${BASE_URL}${path}`, { headers: chasterHeaders(token) });
 }
 
 export async function fetchAllLocks(): Promise<ChasterLock[]> {
@@ -213,38 +219,31 @@ export async function createDstashLock(): Promise<string> {
   const token = await getChasterAccessToken();
   if (!token) throw new Error("Not authenticated with Chaster");
 
-  // Step 1: create a combination code (required before creating a lock).
-  // Use a random alphanumeric code — short numeric strings like "0000" can
-  // trigger Chaster's server-side validation and return 500.
+  const jsonHeaders = chasterHeaders(token, { "Content-Type": "application/json" });
+
+  // Step 1: create a combination code.
   const code = Array.from(crypto.getRandomValues(new Uint8Array(6)))
     .map(b => "0123456789abcdefghjkmnpqrstvwxyz"[b % 32])
     .join("");
 
   const codeRes = await fetch(`${BASE_URL}/combinations/code`, {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
+    headers: jsonHeaders,
     body: JSON.stringify({ code }),
   });
   if (!codeRes.ok) throw new Error(`Failed to create combination: ${codeRes.status} ${await codeRes.text()}`);
   const { combinationId } = await codeRes.json() as { combinationId: string };
 
-  // Step 2: create the lock referencing the combination.
-  // Nullable optional fields are omitted rather than passed as null.
+  // Step 2: create the lock. All required fields per API spec including nullable ones.
   const lockRes = await fetch(`${BASE_URL}/locks`, {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
+    headers: jsonHeaders,
     body: JSON.stringify({
       lockType: "chastity",
       minDuration: 3600,
       maxDuration: 3600,
+      maxLimitDuration: null,
+      minLimitDuration: null,
       displayRemainingTime: true,
       limitLockTime: true,
       combinationId,
@@ -258,6 +257,18 @@ export async function createDstashLock(): Promise<string> {
   const data = await lockRes.json() as { lockId?: string; _id?: string; id?: string };
   const id = data.lockId ?? data._id ?? data.id;
   if (!id) throw new Error("No lock ID returned from Chaster");
+
+  // Step 3: convert to self-lock so the same account has keyholder access,
+  // enabling time removal (rewards) as well as time addition (punishments).
+  const selfRes = await fetch(`${BASE_URL}/locks/${id}/convert-to-self-lock`, {
+    method: "POST",
+    headers: jsonHeaders,
+  });
+  if (!selfRes.ok) {
+    // Non-fatal — lock still usable for adding time (punishments only)
+    console.warn(`convert-to-self-lock failed: ${selfRes.status} ${await selfRes.text()}`);
+  }
+
   return id;
 }
 
@@ -267,11 +278,7 @@ export async function updateLockTime(lockId: string, deltaSeconds: number): Prom
 
   const res = await fetch(`${BASE_URL}/locks/${lockId}/update-time`, {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
+    headers: chasterHeaders(token, { "Content-Type": "application/json" }),
     body: JSON.stringify({ duration: deltaSeconds }),
   });
 
