@@ -54,6 +54,18 @@ export class AuthRequiredError extends Error {
   }
 }
 
+export interface ServerFeed {
+  changes: Change[];
+  syncedAt: number | null;
+  events: unknown[];
+}
+
+export async function fetchServerFeed(): Promise<ServerFeed> {
+  const res = await fetch("/api/feed");
+  if (!res.ok) throw new Error(`Server feed unavailable: ${res.status}`);
+  return res.json() as Promise<ServerFeed>;
+}
+
 function clientId(): string {
   const id = import.meta.env.VITE_DS_CLIENT_ID;
   if (!id) throw new Error("VITE_DS_CLIENT_ID is not set");
