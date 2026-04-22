@@ -155,7 +155,7 @@ function renderStreakBanner(allChanges: Parameters<typeof calculateStreaks>[0]) 
 
 // ── Punishment banner ─────────────────────────────────────────────────────────
 
-function renderPunishmentBanner(allChanges: Parameters<typeof calculateStreaks>[0], locks: ChasterLock[] | null) {
+function renderPunishmentBanner(allChanges: Parameters<typeof calculateStreaks>[0], locks: ChasterLock[] | null, locksError = false) {
   const banner = document.getElementById("punishment-banner");
   if (!banner) return;
 
@@ -169,7 +169,9 @@ function renderPunishmentBanner(allChanges: Parameters<typeof calculateStreaks>[
   const cleared = report.remainingMs <= 0;
   const servedInfo = report.chasterConnected
     ? `<span class="punishment-served">${formatMs(report.totalServedMs)} served in Chaster</span>`
-    : `<span class="punishment-served muted">Connect Chaster to track time served</span>`;
+    : locksError
+      ? `<span class="punishment-served muted">⚠ Could not load Chaster locks — <a href="/admin">reconnect in admin</a></span>`
+      : `<span class="punishment-served muted">Connect Chaster in admin to track time served</span>`;
 
   banner.innerHTML = `
     <div class="punishment-banner${cleared ? " punishment-banner--cleared" : ""}">
@@ -186,11 +188,20 @@ function renderPunishmentBanner(allChanges: Parameters<typeof calculateStreaks>[
 
 // ── Lock timeline (right side) ────────────────────────────────────────────────
 
-function renderLockTimeline(locks: ChasterLock[] | null) {
+function renderLockTimeline(locks: ChasterLock[] | null, locksError = false) {
   const container = document.getElementById("lock-timeline");
   if (!container) return;
 
-  if (!locks || !getChasterEnabled()) { container.innerHTML = ""; return; }
+  if (!getChasterEnabled()) { container.innerHTML = ""; return; }
+
+  if (!locks) {
+    if (locksError) {
+      container.innerHTML = `<div class="lock-tl-empty muted">⚠ Could not load Chaster locks.<br><a href="/admin">Reconnect in admin</a></div>`;
+    } else {
+      container.innerHTML = "";
+    }
+    return;
+  }
 
   if (locks.length === 0) {
     container.innerHTML = `<div class="lock-tl-empty">🔓 No lock sessions</div>`;
@@ -247,9 +258,16 @@ async function loadFeed() {
     }
 
     const chasterOn = getChasterEnabled() && !!loadChasterTokens();
-    const locks = chasterOn
-      ? await fetchAllLocks().catch(() => null as ChasterLock[] | null)
-      : null;
+    let locks: ChasterLock[] | null = null;
+    let locksError = false;
+    if (chasterOn) {
+      try {
+        locks = await fetchAllLocks();
+      } catch (err) {
+        locksError = true;
+        console.warn("Chaster locks fetch failed:", err);
+      }
+    }
 
     const syncedAt  = getChangeCacheSyncedAt();
     const syncedStr = syncedAt
@@ -262,8 +280,8 @@ async function loadFeed() {
     status.textContent = `${displayData.length} of ${allChanges.length} changes · synced ${syncedStr}`;
 
     renderStreakBanner(allChanges);
-    renderPunishmentBanner(allChanges, locks);
-    renderLockTimeline(locks);
+    renderPunishmentBanner(allChanges, locks, locksError);
+    renderLockTimeline(locks, locksError);
 
     // Load event log and filter to events within the displayed time range
     const eventLog = loadEventLog();
@@ -757,9 +775,9 @@ function renderAdmin() {
     btn.disabled = true; btn.textContent = "Loading…";
     try {
       const { fetchAllLocks } = await import("./chaster");
-      const locks = (await fetchAllLocks()).filter(l => l.status === "locked");
+      const locks = await fetchAllLocks();
       if (locks.length === 0) {
-        status.textContent = "No active locks found on your Chaster account.";
+        status.textContent = "No locks found on your Chaster account.";
         btn.disabled = false; btn.textContent = "Load my locks";
         return;
       }
@@ -767,7 +785,7 @@ function renderAdmin() {
       picker.innerHTML = `
         <select id="lock-select" class="setting-select" style="flex:1;min-width:180px">
           <option value="">— choose a lock —</option>
-          ${locks.map(l => `<option value="${escapeHtml(l._id)}">${escapeHtml(l.title || l._id)}</option>`).join("")}
+          ${locks.map(l => `<option value="${escapeHtml(l._id)}">${escapeHtml(l.title || l._id)} (${l.status})</option>`).join("")}
         </select>
         <button id="pick-lock-btn" class="primary" style="margin-left:8px">Select</button>
       `;
