@@ -198,20 +198,13 @@ async function chasterFetch(path: string): Promise<Response> {
 }
 
 export async function fetchAllLocks(): Promise<ChasterLock[]> {
-  // Fetch locked and unlocked separately — Chaster doesn't accept "all" as a status value
-  const statuses: Array<ChasterLock["status"]> = ["locked", "unlocked", "deserted"];
-  const results: ChasterLock[] = [];
-  for (const status of statuses) {
-    try {
-      const res = await chasterFetch(`/locks?status=${status}`);
-      if (!res.ok) continue;
-      const data = await res.json() as ChasterLock[] | { locks?: ChasterLock[]; data?: ChasterLock[] };
-      if (Array.isArray(data)) results.push(...data);
-      else if (data.locks) results.push(...data.locks);
-      else if (data.data) results.push(...data.data);
-    } catch { /* skip */ }
-  }
-  return results;
+  const res = await chasterFetch("/locks");
+  if (!res.ok) throw new Error(`Chaster locks fetch failed: ${res.status}`);
+  const data = await res.json() as ChasterLock[] | { locks?: ChasterLock[]; data?: ChasterLock[] };
+  if (Array.isArray(data)) return data;
+  if (data.locks) return data.locks;
+  if (data.data) return data.data;
+  return [];
 }
 
 // ── Write API ─────────────────────────────────────────────────────────────────
@@ -262,8 +255,8 @@ export async function createDstashLock(): Promise<string> {
     }),
   });
   if (!lockRes.ok) throw new Error(`Failed to create lock: ${lockRes.status} ${await lockRes.text()}`);
-  const data = await lockRes.json() as { _id?: string; id?: string };
-  const id = data._id ?? data.id;
+  const data = await lockRes.json() as { lockId?: string; _id?: string; id?: string };
+  const id = data.lockId ?? data._id ?? data.id;
   if (!id) throw new Error("No lock ID returned from Chaster");
   return id;
 }
