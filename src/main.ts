@@ -1,4 +1,4 @@
-import { AuthRequiredError, fetchAllChanges, getCachedChanges, clearChangeCache, getChangeCacheSyncedAt } from "./api";
+import { AuthRequiredError, fetchAllChanges, fetchServerFeed, getCachedChanges, clearChangeCache, getChangeCacheSyncedAt } from "./api";
 import { clearTokens, handleCallback, loadTokens, startLogin } from "./oauth";
 import { renderFeed } from "./feed";
 import {
@@ -44,9 +44,12 @@ function startSyncTimer() {
   const ms = getSyncIntervalMinutes() * 60_000;
   syncTimer = setInterval(async () => {
     try {
-      const all = await fetchAllChanges();
-      if (getChasterEnabled() && loadChasterTokens()) {
-        await syncEvents(all).catch(console.error);
+      // Only sync from DiapStash when the admin is authenticated in this browser
+      if (loadTokens()) {
+        const all = await fetchAllChanges();
+        if (getChasterEnabled() && loadChasterTokens()) {
+          await syncEvents(all).catch(console.error);
+        }
       }
       if (location.pathname !== "/admin") void loadFeed();
     } catch { /* silent background error */ }
@@ -250,14 +253,30 @@ async function loadFeed() {
 
   status.classList.remove("error");
 
+  const isAdmin = !!loadTokens();
+
   try {
-    let allChanges = getCachedChanges();
-    if (!allChanges) {
-      status.textContent = "Fetching history for the first time…";
-      allChanges = await fetchAllChanges();
+    let allChanges: Awaited<ReturnType<typeof fetchAllChanges>>;
+    let syncedAt: number | null;
+
+    if (isAdmin) {
+      let cached = getCachedChanges();
+      if (!cached) {
+        status.textContent = "Fetching history for the first time…";
+        cached = await fetchAllChanges();
+      }
+      allChanges = cached;
+      syncedAt = getChangeCacheSyncedAt();
+    } else {
+      // Public visitor — load from server
+      status.textContent = "Loading…";
+      const serverFeed = await fetchServerFeed();
+      allChanges = serverFeed.changes;
+      syncedAt   = serverFeed.syncedAt;
     }
 
-    const chasterOn = getChasterEnabled() && !!loadChasterTokens();
+    // Chaster (locks, events) only available when admin is authenticated in this browser
+    const chasterOn = isAdmin && getChasterEnabled() && !!loadChasterTokens();
     let locks: ChasterLock[] | null = null;
     let locksError = false;
     if (chasterOn) {
@@ -269,7 +288,6 @@ async function loadFeed() {
       }
     }
 
-    const syncedAt  = getChangeCacheSyncedAt();
     const syncedStr = syncedAt
       ? new Intl.DateTimeFormat(undefined, { timeStyle: "short" }).format(new Date(syncedAt))
       : "never";
@@ -283,8 +301,7 @@ async function loadFeed() {
     renderPunishmentBanner(allChanges, locks, locksError);
     renderLockTimeline(locks, locksError);
 
-    // Load event log and filter to events within the displayed time range
-    const eventLog = loadEventLog();
+    const eventLog = isAdmin ? loadEventLog() : [];
     const oldestDisplayMs = displayData.length > 0 && displayData[displayData.length - 1].startTime
       ? new Date(displayData[displayData.length - 1].startTime!).getTime()
       : 0;

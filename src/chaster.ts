@@ -72,6 +72,12 @@ export function loadChasterTokens(): ChasterTokenSet | null {
 
 function saveChasterTokens(t: ChasterTokenSet) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(t));
+  // Push to server for future server-side Chaster sync (fire-and-forget)
+  fetch("/api/admin/tokens/chaster", {
+    method:  "POST",
+    headers: { "Content-Type": "application/json" },
+    body:    JSON.stringify(t),
+  }).catch(err => console.warn("Chaster token push to server failed:", err));
 }
 
 export function clearChasterTokens() {

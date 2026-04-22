@@ -55,6 +55,12 @@ export function loadTokens(): TokenSet | null {
 
 function saveTokens(t: TokenSet) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(t));
+  // Push to server so background sync can use them (fire-and-forget)
+  fetch("/api/admin/tokens/dstash", {
+    method:  "POST",
+    headers: { "Content-Type": "application/json" },
+    body:    JSON.stringify(t),
+  }).catch(err => console.warn("Token push to server failed:", err));
 }
 
 export function clearTokens() {
