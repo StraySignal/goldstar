@@ -1,7 +1,5 @@
-import type { Change, ChangeDiaper, TypeRef } from "./api";
-import { resolveType } from "./api";
-import type { PanelEvent } from "./events";
-import { formatEventDelta } from "./events";
+import type { Change, ChangeDiaper, PanelEvent, TypeRef } from "./core/types";
+import { formatEventDelta } from "./core/events";
 
 const GAP_MIN_PX = 20;
 const GAP_MAX_PX = 100;
@@ -11,21 +9,17 @@ export interface FeedOptions {
   punishmentPerInfractionMs?: number;
   streakBreakThresholdMs?: number;
   events?: PanelEvent[];
+  types?: Record<number, TypeRef | null>;
 }
 
-export async function renderFeed(container: HTMLElement, changes: Change[], opts: FeedOptions = {}): Promise<void> {
+export function renderFeed(container: HTMLElement, changes: Change[], opts: FeedOptions = {}): void {
   if (changes.length === 0) {
     container.innerHTML = `<div class="empty">No changes to show.</div>`;
     return;
   }
 
-  const typeIds = new Set<number>();
-  for (const c of changes) for (const d of c.diapers ?? []) typeIds.add(d.typeId);
-  const typeMap = new Map<number, TypeRef | null>();
-  await Promise.all(
-    [...typeIds].map(async (id) => {
-      typeMap.set(id, await resolveType(id));
-    }),
+  const typeMap = new Map<number, TypeRef | null>(
+    Object.entries(opts.types ?? {}).map(([id, ref]) => [Number(id), ref]),
   );
 
   // Build segments: for each consecutive pair, compute the no-diaper gap
