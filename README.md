@@ -1,7 +1,7 @@
-# dstash-panel
+# Goldstar ⭐
 # THIS APP WAS CODED ALMOST ENTIRELY BY CLAUDE!!! I AM NOT A DEVELOPER AND MY ABILITY TO PROPERLY REVIEW LLM CODE IS LIMITED!!!
 
-A self-hosted panel for your DiapStash change history. It shows your recent changes, tracks wearing streaks, and can reward or punish you by adding or removing time on a Chaster lock.
+A self-hosted gold-star chart for good little ones. It reads your DiapStash change history, shows your recent changes, tracks wearing streaks, and can reward or punish you by adding or removing time on a Chaster lock.
 
 A small Node server does the work. It keeps your DiapStash and Chaster sign-ins, your settings and the event log in `data/`, and syncs in the background. The web page is a public view of that data plus a password-protected `/admin` page.
 
@@ -44,8 +44,8 @@ Skip this if you don't use Chaster.
 ## 3. Local development
 
 ```sh
-git clone https://github.com/StraySignal/dstash-panel.git
-cd dstash-panel
+git clone https://github.com/StraySignal/goldstar.git
+cd goldstar
 cp .env.example .env     # fill in ADMIN_PASSWORD, TZ and the client IDs
 npm install
 ```
@@ -79,20 +79,20 @@ The admin password protects `/admin` and the admin API. If you also want Cloudfl
 Run as root inside the container:
 
 ```sh
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/StraySignal/dstash-panel/develop/install.sh)"
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/StraySignal/goldstar/develop/install.sh)"
 ```
 
 The installer:
 
 - installs Node.js 22 LTS and git
-- clones the repo to `/opt/dstash-panel`
+- clones the repo to `/opt/goldstar`
 - asks for the admin password, your time zone and the OAuth client IDs
 - builds the app
-- creates a `dstash` system user and a `systemd` service (`dstash-panel`) on port 3000
+- creates a `goldstar` system user and a `systemd` service (`goldstar`) on port 3000
 - adds a login banner showing whether the service is running
-- installs a `dstash-update` command for future updates
+- installs a `goldstar-update` command for future updates
 
-To update: `dstash-update`. It pulls `develop`, rebuilds and restarts. Your `.env` and `data/` are kept.
+To update: `goldstar-update`. It pulls `develop`, rebuilds and restarts. Your `.env` and `data/` are kept.
 
 ---
 
