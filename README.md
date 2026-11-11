@@ -25,7 +25,7 @@ A small Node server does the work. It keeps your DiapStash and Chaster sign-ins,
    | Field | Value |
    |---|---|
    | Application type | `Javascript Web App` (PKCE, no client secret) |
-   | Redirect URL | `http://localhost:5173/` (dev) or `https://your-domain.com/` (production) |
+   | Redirect URL | `http://localhost:5173/admin` (dev) or `https://your-domain.com/admin` (production) |
    | Allowed Origin | `http://localhost:5173` (dev) or `https://your-domain.com` (production) |
    | Scopes | `cloud-sync.history`, `cloud-sync.types`, `offline_access` |
 

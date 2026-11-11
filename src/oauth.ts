@@ -4,14 +4,18 @@ import { api, type Provider } from "./api";
 
 const PKCE_KEY = "oauth.pkce";
 
-const PROVIDERS: Record<Provider, { authUrl: string; scopes: string; extra?: Record<string, string> }> = {
+// redirectPath must match a redirect URL registered with the provider exactly
+// (DiapStash rejects "/" if only "/admin" is registered, Chaster the other way round)
+const PROVIDERS: Record<Provider, { authUrl: string; scopes: string; redirectPath: string; extra?: Record<string, string> }> = {
   dstash: {
     authUrl: "https://account.diapstash.com/oidc/auth",
+    redirectPath: "/admin",
     scopes:  "cloud-sync.history cloud-sync.types offline_access",
     extra:   { prompt: "consent" },
   },
   chaster: {
     authUrl: "https://sso.chaster.app/auth/realms/app/protocol/openid-connect/auth",
+    redirectPath: "/",
     scopes:  "locks keyholder profile",
   },
 };
@@ -28,9 +32,8 @@ function randomString(bytes: number): string {
   return b64url(crypto.getRandomValues(new Uint8Array(bytes)));
 }
 
-// Must match the redirect URL registered with DiapStash and Chaster
-function redirectUri(): string {
-  return `${location.origin}/`;
+function redirectUri(provider: Provider): string {
+  return `${location.origin}${PROVIDERS[provider].redirectPath}`;
 }
 
 export async function startLogin(provider: Provider, clientId: string): Promise<void> {
@@ -45,7 +48,7 @@ export async function startLogin(provider: Provider, clientId: string): Promise<
   const p = PROVIDERS[provider];
   const params = new URLSearchParams({
     client_id:             clientId,
-    redirect_uri:          redirectUri(),
+    redirect_uri:          redirectUri(provider),
     response_type:         "code",
     scope:                 p.scopes,
     code_challenge:        challenge,
@@ -80,7 +83,7 @@ export async function handleCallback(): Promise<Provider | null> {
   const pkce = JSON.parse(raw) as PkceState;
   if (url.searchParams.get("state") !== pkce.state) { clean(); throw new Error("Sign-in state mismatch — try again"); }
 
-  await api.exchange(pkce.provider, code!, pkce.verifier, redirectUri());
+  await api.exchange(pkce.provider, code!, pkce.verifier, redirectUri(pkce.provider));
   clean();
   return pkce.provider;
 }
