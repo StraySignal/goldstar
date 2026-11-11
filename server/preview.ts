@@ -19,10 +19,15 @@ export interface PreviewData {
   excuses: Excuse[];
   settings: Settings;
   pageUrl: string;
+  /** Share links (from the share button) get the live "what I'm wearing" preview; the plain link stays generic. */
+  live: boolean;
 }
+
+const GENERIC = { title: "🌟 Goldstar", description: "A gold-star chart for good behaviour." };
 
 /** The <meta> tags for the public page. */
 export function previewTags(d: PreviewData, now = Date.now()): string {
+  if (!d.live) return tagsHtml(d.pageUrl, GENERIC.title, GENERIC.description);
   const latest  = d.changes[0];
   const wearing = latest && !latest.endTime;
   const iv      = allIntervals(d.excuses, d.settings, d.changes, now);
@@ -52,8 +57,12 @@ export function previewTags(d: PreviewData, now = Date.now()): string {
     description = ["Not padded right now", streakText].filter(Boolean).join(" · ");
   }
 
+  return tagsHtml(d.pageUrl, title, description, image, imageAlt);
+}
+
+function tagsHtml(pageUrl: string, title: string, description: string, image?: string, imageAlt = ""): string {
   const tags = [
-    ["og:type", "website"], ["og:site_name", "Goldstar"], ["og:url", d.pageUrl],
+    ["og:type", "website"], ["og:site_name", "Goldstar"], ["og:url", pageUrl],
     ["og:title", title], ["og:description", description],
     ...(image ? [["og:image", image], ["og:image:alt", imageAlt]] : []),
     ["twitter:card", image ? "summary_large_image" : "summary"],
