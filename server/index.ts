@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import { lockStartMs } from "../src/core/locks";
@@ -13,6 +13,7 @@ import { config } from "./config";
 import { dsTokens, loadChanges, loadTypes } from "./dstash";
 import { lastSyncError, runSync, startSyncLoop } from "./engine";
 import { addExcuse, deleteExcuse, loadExcuses } from "./excuses";
+import { previewTags } from "./preview";
 import { loadSettings, updateSettings } from "./settings";
 import { writeData } from "./store";
 
@@ -74,7 +75,7 @@ function str(v: unknown, name: string): string {
   return v;
 }
 
-function serveStatic(path: string, res: ServerResponse) {
+function serveStatic(path: string, req: IncomingMessage, res: ServerResponse) {
   // Only serve files that resolve to somewhere inside dist/ (blocks ../ and %2f tricks)
   let decoded: string;
   try { decoded = decodeURIComponent(path); } catch { decoded = "/"; }
@@ -86,6 +87,24 @@ function serveStatic(path: string, res: ServerResponse) {
   if (!existsSync(target)) {
     res.writeHead(503, { "Content-Type": "text/plain" });
     res.end("Front end not built — run `npm run build`.");
+    return;
+  }
+  // The public page gets link-preview tags for what's being worn right now
+  if (!isFile && path === "/") {
+    let html = readFileSync(target, "utf8");
+    try {
+      const host = String(req.headers["x-forwarded-host"] ?? req.headers.host ?? "localhost");
+      const proto = req.headers["x-forwarded-proto"] === "http" ? "http" : "https";
+      const settings = loadSettings();
+      html = html.replace("<!-- og:preview -->", previewTags({
+        changes: loadChanges()?.changes ?? [], types: loadTypes(), excuses: loadExcuses(), settings,
+        pageUrl: `${proto}://${host}/`,
+      }));
+    } catch (err) {
+      console.warn("[preview]", (err as Error).message);
+    }
+    res.writeHead(200, { "Content-Type": MIME[".html"], "Cache-Control": "no-cache", ...SECURITY_HEADERS });
+    res.end(html);
     return;
   }
   const cache = isFile && path.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache";
@@ -233,7 +252,7 @@ createServer(async (req, res) => {
       throw new HttpError(404, "not found");
     }
     if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(405, "method not allowed");
-    serveStatic(url.pathname, res);
+    serveStatic(url.pathname, req, res);
   } catch (err) {
     const status = err instanceof HttpError ? err.status : 500;
     if (status === 500) console.error(`[http] ${key}:`, err);

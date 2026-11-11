@@ -682,6 +682,12 @@ button.primary:hover {
 .admin-link:hover {
   opacity: 1;
 }
+button.admin-link {
+  background: none;
+  border: none;
+  padding: 0 6px;
+  cursor: pointer;
+}
 
 /* ── Admin panel ── */
 
