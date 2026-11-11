@@ -1,0 +1,7 @@
+[Unit]
+Description=Goldstar gate: switch Pi-hole bedtime/adult groups
+After=pihole-FTL.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/bin/goldstar-gate

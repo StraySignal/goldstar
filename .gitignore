@@ -24,3 +24,6 @@ data/
 # Vite temp files
 vite.config.*.timestamp-*
 vitest.config.*.timestamp-*
+
+# Python
+__pycache__/
