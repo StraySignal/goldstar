@@ -1,6 +1,6 @@
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { extname, join, normalize } from "node:path";
+import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import { lockStartMs } from "../src/core/locks";
 import type { AdminStatus, FeedResponse } from "../src/core/types";
 import {
@@ -73,9 +73,12 @@ function str(v: unknown, name: string): string {
 }
 
 function serveStatic(path: string, res: ServerResponse) {
-  // normalize() + the prefix check keep requests inside dist/
-  const file    = normalize(join(config.distDir, decodeURIComponent(path)));
-  const inDist  = file.startsWith(config.distDir);
+  // Only serve files that resolve to somewhere inside dist/ (blocks ../ and %2f tricks)
+  let decoded: string;
+  try { decoded = decodeURIComponent(path); } catch { decoded = "/"; }
+  const file    = resolve(config.distDir, `.${decoded}`);
+  const rel     = relative(config.distDir, file);
+  const inDist  = rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
   const isFile  = inDist && existsSync(file) && statSync(file).isFile();
   const target  = isFile ? file : join(config.distDir, "index.html");
   if (!existsSync(target)) {
@@ -102,7 +105,8 @@ const publicRoutes: Record<string, Handler> = {
       changes:    cache?.changes ?? [],
       syncedAt:   cache?.syncedAt ?? null,
       types:      loadTypes(),
-      events:     loadEventLog(),
+      // Public copy: no Chaster error text or lock IDs
+      events:     loadEventLog().map(({ error, lockId: _lockId, ...e }) => ({ ...e, error: error ? "failed" : undefined })),
       locks:      locks ? [...locks.locks].sort((a, b) => lockStartMs(b) - lockStartMs(a)) : null,
       locksError: !!locks?.error,
       settings:   { ...settings, targetLockId: null },
