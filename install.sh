@@ -11,6 +11,7 @@ INSTALL_DIR="/opt/dstash-panel"
 SERVICE_NAME="dstash-panel"
 PORT=3000
 UPDATE_CMD="/usr/local/bin/dstash-update"
+SERVICE_USER="dstash"
 
 # ── Colours ───────────────────────────────────────────────────────────────────
 
@@ -50,12 +51,12 @@ install_deps() {
   msg_info "Installing git, curl, ca-certificates..."
   apt-get install -y -qq git curl ca-certificates
 
-  # Node.js 20 LTS via NodeSource
+  # Node.js 22 LTS via NodeSource (the server needs Node 20.11 or newer)
   local node_version=0
   command -v node &>/dev/null && node_version=$(node -v | cut -d. -f1 | tr -d 'v')
-  if [[ "$node_version" -lt 18 ]]; then
-    msg_info "Installing Node.js 20 LTS..."
-    curl -fsSL https://deb.nodesource.com/setup_20.x | bash - >/dev/null
+  if [[ "$node_version" -lt 22 ]]; then
+    msg_info "Installing Node.js 22 LTS..."
+    curl -fsSL https://deb.nodesource.com/setup_22.x | bash - >/dev/null
     apt-get install -y -qq nodejs
   fi
 
@@ -100,8 +101,19 @@ configure() {
   echo ""
   echo -e "  ${DIM}• Chaster (optional) — https://chaster.app/developers${NC}"
   echo -e "  ${DIM}  Redirect:  https://your-domain.com/${NC}"
-  echo -e "  ${DIM}  Scopes:    locks, profile${NC}"
+  echo -e "  ${DIM}  Scopes:    locks, keyholder, profile${NC}"
   echo ""
+
+  local admin_pw=""
+  while [[ ${#admin_pw} -lt 8 ]]; do
+    read -rsp "  Admin password for /admin (8+ characters): " admin_pw; echo
+  done
+
+  local default_tz
+  default_tz=$(cat /etc/timezone 2>/dev/null || echo "UTC")
+  local tz=""
+  read -rp "  Your time zone [${default_tz}] (e.g. America/Vancouver): " tz
+  tz=${tz:-$default_tz}
 
   local ds_id=""
   while [[ -z "$ds_id" ]]; do
@@ -115,9 +127,12 @@ configure() {
   [[ -n "$chaster_id" ]] && read -rp "  Chaster client secret: " chaster_secret
 
   {
-    echo "VITE_DS_CLIENT_ID=${ds_id}"
-    [[ -n "$chaster_id" ]] && echo "VITE_CHASTER_CLIENT_ID=${chaster_id}"
-    [[ -n "$chaster_secret" ]] && echo "VITE_CHASTER_CLIENT_SECRET=${chaster_secret}"
+    echo "ADMIN_PASSWORD=${admin_pw}"
+    echo "TZ=${tz}"
+    echo "DS_CLIENT_ID=${ds_id}"
+    [[ -n "$chaster_id" ]] && echo "CHASTER_CLIENT_ID=${chaster_id}"
+    [[ -n "$chaster_secret" ]] && echo "CHASTER_CLIENT_SECRET=${chaster_secret}"
+    true
   } > "$INSTALL_DIR/.env"
 
   msg_ok "Configuration saved to $INSTALL_DIR/.env"
@@ -138,6 +153,22 @@ build_app() {
   msg_ok "Build complete"
 }
 
+# ── Service user ──────────────────────────────────────────────────────────────
+
+setup_user() {
+  msg_step "Setting up service user"
+  if ! id "$SERVICE_USER" &>/dev/null; then
+    useradd --system --home-dir "$INSTALL_DIR" --shell /usr/sbin/nologin "$SERVICE_USER"
+  fi
+  # Only the service user can read secrets and the data directory
+  mkdir -p "$INSTALL_DIR/data"
+  chown -R "$SERVICE_USER:$SERVICE_USER" "$INSTALL_DIR/data"
+  chown "$SERVICE_USER:$SERVICE_USER" "$INSTALL_DIR/.env"
+  chmod 600 "$INSTALL_DIR/.env"
+  chmod 700 "$INSTALL_DIR/data"
+  msg_ok "Service runs as '$SERVICE_USER'"
+}
+
 # ── Systemd service ───────────────────────────────────────────────────────────
 
 install_service() {
@@ -150,8 +181,9 @@ After=network.target
 
 [Service]
 Type=simple
+User=${SERVICE_USER}
 WorkingDirectory=${INSTALL_DIR}
-ExecStart=/usr/bin/node ${INSTALL_DIR}/server.js
+ExecStart=/usr/bin/node ${INSTALL_DIR}/dist-server/index.js
 Restart=on-failure
 RestartSec=5
 Environment=NODE_ENV=production
@@ -221,6 +253,10 @@ npm ci --silent
 echo "Building..."
 npm run build
 
+mkdir -p data
+chown -R ${SERVICE_USER}:${SERVICE_USER} data .env
+chmod 600 .env
+
 echo "Starting \${SERVICE_NAME}..."
 systemctl start "\${SERVICE_NAME}"
 
@@ -245,6 +281,7 @@ main() {
   clone_repo
   configure
   build_app
+  setup_user
   install_service
   install_motd
   install_update_cmd
@@ -256,7 +293,8 @@ main() {
   echo -e "  Panel running on port ${PORT}"
   echo ""
   echo -e "  ${YELLOW}TLS required for OAuth.${NC} Point a Cloudflare Tunnel (or nginx"
-  echo -e "  with a cert) at port ${PORT}. Protect /admin with Cloudflare Access."
+  echo -e "  with a cert) at port ${PORT}, then open https://your-domain.com/admin,"
+  echo -e "  log in with your admin password and connect DiapStash."
   echo ""
   echo -e "  ${DIM}dstash-update               pull and rebuild from ${BRANCH}${NC}"
   echo -e "  ${DIM}journalctl -u ${SERVICE_NAME} -f   live logs${NC}"

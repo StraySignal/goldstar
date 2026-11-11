@@ -1,17 +1,19 @@
 # dstash-panel
 # THIS APP WAS CODED ALMOST ENTIRELY BY CLAUDE!!! I AM NOT A DEVELOPER AND MY ABILITY TO PROPERLY REVIEW LLM CODE IS LIMITED!!!
 
-A self-hosted web panel for your DiapStash change history. Shows your recent changes, tracks wearing streaks, calculates time-based punishments, and optionally syncs with Chaster for lock session tracking.
+A self-hosted panel for your DiapStash change history. It shows your recent changes, tracks wearing streaks, and can reward or punish you by adding or removing time on a Chaster lock.
 
-Client-side SPA (vanilla TypeScript + Vite), OAuth 2.0 + PKCE — no backend, no database, nothing stored server-side.
+A small Node server does the work. It keeps your DiapStash and Chaster sign-ins, your settings and the event log in `data/`, and syncs in the background. The web page is a public view of that data plus a password-protected `/admin` page.
 
 ## Features
 
-- **Change feed** — paginated history of DiapStash changes with type names, wetness/messiness levels, leak flags, notes, and tags
-- **Wearing streak tracker** — current and longest streak with configurable break threshold
-- **Punishment system** — configurable time penalty per streak break, stacks if not served before the next break
-- **Chaster integration** — syncs lock sessions to show a timeline alongside the feed; tracks time served against punishment owed
-- **Admin panel** — settings at `/admin`, protectable via Cloudflare Access
+- **Change feed**: your DiapStash history with type names, wetness/messiness, leaks, notes and tags
+- **Streaks**: current and longest wearing streak, with a configurable break threshold
+- **Punishments**: time added per streak break, missed overnight or missed milestone
+- **Rewards**: time removed for streak days, overnight wear, and an optional milestone day off
+- **Chaster**: lock timeline, time served against punishment owed, and automatic time changes on the lock you pick
+- **Vacation mode**: pauses punishments for a date range
+- **Admin page** at `/admin`, behind a password
 
 ---
 
@@ -22,28 +24,20 @@ Client-side SPA (vanilla TypeScript + Vite), OAuth 2.0 + PKCE — no backend, no
 
    | Field | Value |
    |---|---|
-   | Application type | `Javascript Web App` (PKCE — no client secret) |
+   | Application type | `Javascript Web App` (PKCE, no client secret) |
    | Redirect URL | `http://localhost:5173/` (dev) or `https://your-domain.com/` (production) |
    | Allowed Origin | `http://localhost:5173` (dev) or `https://your-domain.com` (production) |
    | Scopes | `cloud-sync.history`, `cloud-sync.types`, `offline_access` |
 
-3. Copy the **Client ID** — you'll need it in the next step.
-
----
+3. Copy the **Client ID**.
 
 ## 2. Register a Chaster OAuth app (optional)
 
-Chaster integration enables the lock timeline and punishment tracking. Skip this section if you don't use Chaster.
+Skip this if you don't use Chaster.
 
-1. Go to <https://chaster.app/developers> and create a new OAuth application.
-2. Set the following:
-
-   | Field | Value |
-   |---|---|
-   | Redirect URL | `http://localhost:5173/` (dev) or `https://your-domain.com/` (production) |
-   | Scopes | `locks`, `profile` |
-
-3. Copy the **Client ID**.
+1. Go to <https://chaster.app/developers> and create an OAuth application.
+2. Redirect URL: same as above. Scopes: `locks`, `keyholder`, `profile`.
+3. Copy the **Client ID** and **Client secret**. The secret stays on the server.
 
 ---
 
@@ -52,93 +46,72 @@ Chaster integration enables the lock timeline and punishment tracking. Skip this
 ```sh
 git clone https://github.com/StraySignal/dstash-panel.git
 cd dstash-panel
-cp .env.example .env
-```
-
-Edit `.env` and fill in your client IDs:
-
-```env
-VITE_DS_CLIENT_ID=your-diapstash-client-id
-VITE_CHASTER_CLIENT_ID=your-chaster-client-id   # optional
-```
-
-Then run the dev server:
-
-```sh
+cp .env.example .env     # fill in ADMIN_PASSWORD, TZ and the client IDs
 npm install
-npm run dev
 ```
 
-Open <http://localhost:5173/> and click **Sign in**.
-
-The admin panel is at <http://localhost:5173/admin> (gear icon in the top-right).
-
----
-
-## 4. Production deployment (self-hosted)
-
-Build and run the production server:
+Run the server and the front end in two terminals:
 
 ```sh
-npm run build
-npm run serve        # default port 3000, override with PORT=xxxx
+npm run dev:server       # API on http://localhost:3000 (rebuilds on start)
+npm run dev              # front end on http://localhost:5173, proxies /api to :3000
 ```
 
-A single HTTP server serves the full app including `/admin`. TLS is required for OAuth — put a reverse proxy (Cloudflare Tunnel, nginx + cert, Caddy) in front of it.
+Open <http://localhost:5173/admin>, log in, and click **Connect DiapStash**.
 
-### Protecting the admin panel
-
-The recommended approach is **Cloudflare Access path protection**:
-
-1. Route your domain through a Cloudflare Tunnel to `http://localhost:3000`
-2. In **Zero Trust → Access → Applications**, create an application scoped to `your-domain.com/admin*`
-3. Add a policy (e.g. email OTP, or your identity provider)
-
-This keeps the public feed open while requiring auth for `/admin` — all on the same domain, so tokens and settings are shared between the two views.
+Tests: `npm test`. Typecheck: `npm run typecheck`.
 
 ---
+
+## 4. Production
+
+```sh
+npm run build            # builds dist/ (front end) and dist-server/ (server)
+npm run serve            # port 3000, override with PORT=xxxx
+```
+
+OAuth needs HTTPS, so put a reverse proxy in front (Cloudflare Tunnel, Caddy, nginx with a cert).
+
+The admin password protects `/admin` and the admin API. If you also want Cloudflare Access in front, cover both `your-domain.com/admin*` **and** `your-domain.com/api/admin*`.
 
 ## 5. Server install (Proxmox LXC or any Debian/Ubuntu container)
 
-Run this one-liner as root inside the container:
+Run as root inside the container:
 
 ```sh
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/StraySignal/dstash-panel/develop/install.sh)"
 ```
 
-The installer will:
+The installer:
 
-- Install Node.js 20 LTS, git, and dependencies via apt
-- Clone the repo to `/opt/dstash-panel`
-- Prompt for your OAuth client IDs
-- Build the app
-- Install and start a `systemd` service (`dstash-panel`) on port 3000
-- Add a login status banner showing whether the service is running
-- Install a `dstash-update` command for pulling future updates
+- installs Node.js 22 LTS and git
+- clones the repo to `/opt/dstash-panel`
+- asks for the admin password, your time zone and the OAuth client IDs
+- builds the app
+- creates a `dstash` system user and a `systemd` service (`dstash-panel`) on port 3000
+- adds a login banner showing whether the service is running
+- installs a `dstash-update` command for future updates
 
-Point your Cloudflare Tunnel at `http://container-ip:3000` and set up Cloudflare Access for `/admin*` as described above.
-
-**To update after install:**
-
-```sh
-dstash-update
-```
-
-This stops the service, pulls the latest from `develop`, rebuilds, and restarts. Your `.env` is preserved.
+To update: `dstash-update`. It pulls `develop`, rebuilds and restarts. Your `.env` and `data/` are kept.
 
 ---
 
-## Project structure
+## How it works
 
-| File | Purpose |
+| Path | Purpose |
 |---|---|
-| `src/main.ts` | Boot, routing, view rendering |
-| `src/oauth.ts` | DiapStash PKCE flow + token storage |
-| `src/chaster.ts` | Chaster OAuth + lock fetching |
-| `src/api.ts` | DiapStash API client + type-name cache |
-| `src/feed.ts` | Feed rendering |
-| `src/settings.ts` | Settings read/write (localStorage) |
-| `src/streak.ts` | Streak calculation |
-| `src/punishment.ts` | Punishment calculation |
-| `server.js` | Production HTTP server |
-| `install.sh` | Server installer script |
+| `src/core/` | Shared logic (streaks, punishment, event rules, settings), pure and tested |
+| `src/views/public.ts` | Public page |
+| `src/views/admin.ts` | Admin page |
+| `src/feed.ts` | Change timeline rendering |
+| `src/oauth.ts` | Starts DiapStash/Chaster sign-in, hands the code to the server |
+| `src/api.ts` | Calls to this app's server |
+| `server/index.ts` | HTTP server and routes |
+| `server/engine.ts` | Background sync: changes → locks → events → apply to lock |
+| `server/dstash.ts`, `server/chaster.ts` | API clients |
+| `server/auth.ts` | Admin password, sessions, login throttling |
+| `install.sh` | Server installer |
+
+Everything the server stores lives in `data/` (tokens, settings, change cache, event log, sessions). Back it up if you care about the event history; don't commit it.
+
+Events only start counting from the **lookback** date you set in admin, and time changes are only sent to Chaster once you pick or create a lock. Each event is applied once. If one fails, it waits for you to press **Retry failed**.
