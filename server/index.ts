@@ -75,7 +75,7 @@ function str(v: unknown, name: string): string {
   return v;
 }
 
-function serveStatic(path: string, req: IncomingMessage, res: ServerResponse) {
+function serveStatic(path: string, req: IncomingMessage, res: ServerResponse, live = false) {
   // Only serve files that resolve to somewhere inside dist/ (blocks ../ and %2f tricks)
   let decoded: string;
   try { decoded = decodeURIComponent(path); } catch { decoded = "/"; }
@@ -99,6 +99,7 @@ function serveStatic(path: string, req: IncomingMessage, res: ServerResponse) {
       html = html.replace("<!-- og:preview -->", previewTags({
         changes: loadChanges()?.changes ?? [], types: loadTypes(), excuses: loadExcuses(), settings,
         pageUrl: `${proto}://${host}/`,
+        live,
       }));
     } catch (err) {
       console.warn("[preview]", (err as Error).message);
@@ -252,7 +253,7 @@ createServer(async (req, res) => {
       throw new HttpError(404, "not found");
     }
     if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(405, "method not allowed");
-    serveStatic(url.pathname, req, res);
+    serveStatic(url.pathname, req, res, url.searchParams.has("t"));
   } catch (err) {
     const status = err instanceof HttpError ? err.status : 500;
     if (status === 500) console.error(`[http] ${key}:`, err);
