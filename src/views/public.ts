@@ -1,7 +1,7 @@
 import { api } from "../api";
-import { EXCUSE_REASONS, effectiveExcuses, type Interval } from "../core/excuses";
+import { EXCUSE_REASONS, allIntervals, type Interval } from "../core/excuses";
+import type { Ledger } from "../core/ledger";
 import { lockEndMs, lockStartMs } from "../core/locks";
-import { calculatePunishment } from "../core/punishment";
 import { punishmentMs, streakBreakMs } from "../core/settings";
 import { calculateStreaks, formatStreakDuration } from "../core/streak";
 import type { Change, ChasterLock, FeedResponse, Settings } from "../core/types";
@@ -51,7 +51,7 @@ async function loadFeed() {
   }
 
   const { changes, settings } = data;
-  const intervals = effectiveExcuses(data.excuses ?? [], settings.wolfHoursPerWeek);
+  const intervals = allIntervals(data.excuses ?? [], settings, changes);
   if (changes.length === 0 && !data.syncedAt) {
     status.textContent = "";
     feed.innerHTML = `
@@ -70,14 +70,16 @@ async function loadFeed() {
   status.textContent = `${shown.length} of ${changes.length} changes · synced ${syncedAt}`;
 
   renderStreakBanner(changes, settings, intervals);
-  renderPunishmentBanner(changes, settings, data.locks, data.locksError, intervals);
+  renderDebtBanner(data.ledger);
   renderLockTimeline(settings, data.locks, data.locksError);
 
   const oldestShownMs = shown.length && shown[shown.length - 1].startTime
     ? new Date(shown[shown.length - 1].startTime!).getTime()
     : 0;
   renderFeed(feed, shown, {
-    punishmentPerInfractionMs: punishmentMs(settings) > 0 ? punishmentMs(settings) : undefined,
+    punishmentPerInfractionMs: settings.breakPenalty === "diaper" ? settings.diaperDebtHours * 3_600_000 : punishmentMs(settings),
+    penaltyKind:               settings.breakPenalty,
+    countFrom:                 settings.lookbackStart,
     streakBreakThresholdMs:    streakBreakMs(settings),
     events:                    data.events.filter(e => e.triggeredAt >= oldestShownMs - 7 * 86_400_000),
     types:                     data.types,
@@ -122,34 +124,28 @@ function renderStreakBanner(changes: Change[], settings: Settings, intervals: In
   `;
 }
 
-// ── Punishment banner ─────────────────────────────────────────────────────────
+// ── Debt banner ───────────────────────────────────────────────────────────────
 
-function renderPunishmentBanner(changes: Change[], settings: Settings, locks: ChasterLock[] | null, locksError: boolean, intervals: Interval[]) {
+// Only debt since the lookback date exists (fresh start); the ledger is null while it's off.
+function renderDebtBanner(ledger: Ledger | null) {
   const banner = document.getElementById("punishment-banner");
   if (!banner) return;
+  if (!ledger || (ledger.diaperOwedMs <= 0 && ledger.cageOwedMs <= 0)) { banner.innerHTML = ""; return; }
 
-  const perBreak = punishmentMs(settings);
-  if (perBreak <= 0) { banner.innerHTML = ""; return; }
-
-  const report = calculatePunishment(changes, streakBreakMs(settings), perBreak, locks, Date.now(), intervals);
-  if (report.totalOwedMs <= 0) { banner.innerHTML = ""; return; }
-
-  const cleared = report.remainingMs <= 0;
-  const servedInfo = report.chasterConnected
-    ? `<span class="punishment-served">${formatMs(report.totalServedMs)} served in Chaster</span>`
-    : locksError
-      ? `<span class="punishment-served muted">⚠ Could not load Chaster locks</span>`
-      : `<span class="punishment-served muted">Chaster not connected — time served isn't tracked</span>`;
-
+  const when = (ms: number) => new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }).format(new Date(ms));
+  const parts: string[] = [];
+  if (ledger.diaperOwedMs > 0) {
+    parts.push(`<div>🍼 <strong>${formatMs(ledger.diaperOwedMs)} diaper debt</strong>
+      <span class="punishment-served">${formatMs(ledger.progressMs)} done this stretch${ledger.nextDeadline ? ` · due ${when(ledger.nextDeadline)}` : ""}</span></div>`);
+  }
+  if (ledger.cageOwedMs > 0) {
+    parts.push(`<div>🔒 <strong>${formatMs(ledger.cageOwedMs)} cage debt</strong>
+      <span class="punishment-served">any time locked in Chaster counts</span></div>`);
+  }
   banner.innerHTML = `
-    <div class="punishment-banner${cleared ? " punishment-banner--cleared" : ""}">
-      <span class="punishment-icon">${cleared ? "✅" : "⚠️"}</span>
-      <div class="punishment-body">
-        ${cleared
-          ? `<strong>Punishment cleared!</strong> ${formatMs(report.totalOwedMs)} served.`
-          : `<strong>${formatMs(report.remainingMs)} outstanding</strong> of ${formatMs(report.totalOwedMs)} total`}
-        ${!cleared ? servedInfo : ""}
-      </div>
+    <div class="punishment-banner">
+      <span class="punishment-icon">⚠️</span>
+      <div class="punishment-body">${parts.join("")}</div>
     </div>
   `;
 }

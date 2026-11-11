@@ -53,21 +53,17 @@ export type EventType =
   | "punishment_milestone_miss"
   | "reward_streak_days"
   | "reward_overnight_wear"
-  | "reward_milestone_dayoff";
+  | "reward_milestone_dayoff"
+  | "punishment_debt_escalated";
 
 export interface PanelEvent {
   id: string;
   type: EventType;
   triggeredAt: number;
   description: string;
-  /** Positive = add time to lock, negative = remove time. 0 = informational only. */
-  deltaMs: number;
-  applied: boolean;
-  appliedAt?: number;
-  /** When the server first logged it; pending events wait out the grace period from here. */
-  seenAt?: number;
-  lockId?: string;
-  error?: string;
+  /** Debt this event added (positive) or paid off (negative), for display. */
+  debtMs: number;
+  debtKind?: "diaper" | "cage";
 }
 
 export type DurationUnit = "hours" | "days";
@@ -103,8 +99,18 @@ export interface Settings {
   vacationEnd: number | null;
   /** Big bad wolf mode excuses allowed per week (local Mon-Sun). */
   wolfHoursPerWeek: number;
-  /** Punishments and rewards wait this long before going to Chaster, so a break can be excused first. */
-  punishmentGraceHours: number;
+  /** What an unexcused streak break costs: diaper debt (paid by staying padded) or cage debt. */
+  breakPenalty: "diaper" | "cage";
+  diaperDebtHours: number;
+  /** Diaper debt must be paid within this many days of being back in padding, or it escalates. */
+  debtDeadlineDays: number;
+  escalationCageHours: number;
+  diaperDebtCapHours: number;
+  cageDebtCapHours: number;
+  /** Regular office days (0 = Sunday … 6 = Saturday), excused as daycare unless padded at work. */
+  officeWeekdays: number[];
+  /** "YYYY-MM-DD": regular office days count from this date. */
+  officeSince: string | null;
 }
 
 export type ExcuseReason = "daycare" | "gym" | "airing" | "wolf";
@@ -117,6 +123,8 @@ export interface Excuse {
   end: number;
   note?: string;
   createdAt: number;
+  /** Ongoing break: ends when the next change starts (end is only a cap). */
+  untilBack?: boolean;
 }
 
 /** What the public page gets from GET /api/feed. */
@@ -130,6 +138,8 @@ export interface FeedResponse {
   locksError: boolean;
   /** Excused breaks, without private notes. */
   excuses: Excuse[];
+  /** Punishments, rewards and debt, worked out from history on each request. */
+  ledger: import("./ledger").Ledger | null;
   settings: Settings;
 }
 

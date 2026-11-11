@@ -1,9 +1,10 @@
 import { api } from "../api";
 import { formatEventDelta } from "../core/events";
 import { isInVacation } from "../core/settings";
-import { EXCUSE_REASONS, effectiveExcuses, gapReason, longestUnexcused, wolfHoursUsed } from "../core/excuses";
+import { EXCUSE_REASONS, allIntervals, gapReason, longestUnexcused, wolfHoursUsed } from "../core/excuses";
 import { streakBreakMs } from "../core/settings";
-import type { AdminStatus, Change, Excuse, ExcuseReason, PanelEvent, Settings } from "../core/types";
+import type { Ledger } from "../core/ledger";
+import type { AdminStatus, Change, Excuse, ExcuseReason, Settings } from "../core/types";
 import { startLogin } from "../oauth";
 import { errorText, escapeHtml, flash, formatDateTime, toLocalDateInput, toLocalInput } from "../util";
 
@@ -52,11 +53,12 @@ function bindBack(app: HTMLElement, navigate: Navigate) {
 // ── Admin panel ───────────────────────────────────────────────────────────────
 
 export async function renderAdmin(app: HTMLElement, navigate: Navigate) {
-  let s: Settings, status: AdminStatus, events: PanelEvent[], excuses: Excuse[], changes: Change[];
+  let s: Settings, status: AdminStatus, excuses: Excuse[], changes: Change[], ledger: Ledger | null;
   try {
     let feed;
-    [s, status, events, excuses, feed] = await Promise.all([api.settings(), api.status(), api.events(), api.excuses(), api.feed()]);
+    [s, status, excuses, feed] = await Promise.all([api.settings(), api.status(), api.excuses(), api.feed()]);
     changes = feed.changes;
+    ledger = feed.ledger;
   } catch (err) {
     app.innerHTML = `<div class="login"><h1>Admin</h1><p class="status error">${escapeHtml(errorText(err))}</p></div>`;
     return;
@@ -72,7 +74,6 @@ export async function renderAdmin(app: HTMLElement, navigate: Navigate) {
   const vacEnd           = s.vacationEnd;
   const vacStartVal      = toLocalInput(vacStart);
   const vacEndVal        = toLocalInput(vacEnd);
-  const targetLockId     = s.targetLockId;
   const nowInVacation    = isInVacation(s, Date.now());
 
   app.innerHTML = `
@@ -192,35 +193,10 @@ export async function renderAdmin(app: HTMLElement, navigate: Navigate) {
       </div>
 
       <div class="admin-card">
-        <div class="admin-card-icon">🔐</div>
-        <div class="admin-card-body">
-          <h2>Lock</h2>
-          <p>The panel will add or remove time from this Chaster lock based on your rules below. Nothing is applied until a lock is set.</p>
-          ${targetLockId
-            ? `<p class="muted" style="font-size:0.8em">Active lock: <code>${escapeHtml(targetLockId)}</code></p>
-               <div style="display:flex;gap:8px;flex-wrap:wrap">
-                 <button id="load-locks-btn" class="primary">Change lock</button>
-                 <button id="clear-lock-btn" class="danger">Clear lock ID</button>
-               </div>`
-            : `<p class="muted">Select one of your active Chaster locks, or paste an ID manually.</p>
-               <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-                 <button id="load-locks-btn" class="primary">Load my locks</button>
-                 <button id="create-lock-btn" class="primary">Create new lock</button>
-               </div>`}
-          <div id="lock-picker" style="display:none;margin-top:8px"></div>
-          ${!targetLockId ? `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
-            <input id="lock-id-input" type="text" class="setting-input" placeholder="or paste a lock ID" style="flex:1;min-width:140px" />
-            <button id="save-lock-id-btn" class="primary">Use this ID</button>
-          </div>` : ""}
-          <p id="lock-status" class="muted" style="font-size:0.8em;margin-top:8px"></p>
-        </div>
-      </div>
-
-      <div class="admin-card">
         <div class="admin-card-icon">📅</div>
         <div class="admin-card-body">
           <h2>Lookback start</h2>
-          <p>Events (punishments & rewards) are only tracked from this date onward. Changes before this date are ignored. Setting it far back applies every past event to the lock.</p>
+          <p>Punishments and rewards only count from this date onward (a fresh start). Nothing is owed while it's off.</p>
           <div class="setting-row">
             <label class="setting-label" for="lookback-date">Start tracking from</label>
             <div class="setting-control">
@@ -237,7 +213,41 @@ export async function renderAdmin(app: HTMLElement, navigate: Navigate) {
         <div class="admin-card-body">
           <h2>Punishments</h2>
 
-          <p class="setting-section-label">Streak break</p>
+          <p class="setting-section-label">Streak break costs</p>
+          <div class="setting-row">
+            <div class="setting-control">
+              <select id="break-penalty" class="setting-select">
+                <option value="diaper" ${s.breakPenalty === "diaper" ? "selected" : ""}>🍼 diaper debt</option>
+                <option value="cage" ${s.breakPenalty === "cage" ? "selected" : ""}>🔒 cage debt</option>
+              </select>
+              <input id="diaper-debt-hours" type="number" min="0" max="168" step="1" class="setting-input" value="${s.diaperDebtHours}" title="diaper debt hours per break" />
+              <span class="setting-unit">h diaper debt</span>
+              <button id="save-break-penalty" class="primary">Save</button>
+            </div>
+          </div>
+          <p class="muted" style="font-size:0.8em">Diaper debt is paid by staying padded; more than 30 min out (unexcused) restarts the stretch. Cage debt is paid by any time locked in Chaster.</p>
+          <div class="setting-row">
+            <label class="setting-label" for="debt-deadline">Pay diaper debt within</label>
+            <div class="setting-control">
+              <input id="debt-deadline" type="number" min="0.5" max="30" step="0.5" class="setting-input" value="${s.debtDeadlineDays}" />
+              <span class="setting-unit">days, or it becomes</span>
+              <input id="escalation-hours" type="number" min="0" max="168" step="1" class="setting-input" value="${s.escalationCageHours}" />
+              <span class="setting-unit">h cage debt</span>
+              <button id="save-escalation" class="primary">Save</button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <label class="setting-label" for="diaper-cap">Most outstanding</label>
+            <div class="setting-control">
+              <input id="diaper-cap" type="number" min="0" max="720" step="1" class="setting-input" value="${s.diaperDebtCapHours}" />
+              <span class="setting-unit">h diaper,</span>
+              <input id="cage-cap" type="number" min="0" max="720" step="1" class="setting-input" value="${s.cageDebtCapHours}" />
+              <span class="setting-unit">h cage</span>
+              <button id="save-caps" class="primary">Save</button>
+            </div>
+          </div>
+
+          <p class="setting-section-label" style="margin-top:16px">Cage debt per break (when breaks cost cage debt)</p>
           <div class="setting-row">
             <label class="setting-label" for="punishment-value">Per break</label>
             <div class="setting-control">
@@ -414,13 +424,8 @@ export async function renderAdmin(app: HTMLElement, navigate: Navigate) {
       <div class="admin-card">
         <div class="admin-card-icon">📋</div>
         <div class="admin-card-body">
-          <h2>Event log</h2>
-          <div style="display:flex;gap:8px;margin-bottom:12px">
-            <button id="sync-events-btn" class="primary">Apply pending events now</button>
-            <button id="retry-events-btn">Retry failed</button>
-            <button id="clear-events-btn" class="danger">Clear log</button>
-          </div>
-          ${renderEventLogHtml(events)}
+          <h2>Debt ledger</h2>
+          ${renderLedgerHtml(ledger)}
         </div>
       </div>
 
@@ -517,10 +522,22 @@ export async function renderAdmin(app: HTMLElement, navigate: Navigate) {
     const n = num("#wolf-hours");
     return ok(n) ? { wolfHoursPerWeek: n } : null;
   }, rerender);
-  onSave("#save-grace-hours", () => {
-    const n = num("#grace-hours");
-    return ok(n) ? { punishmentGraceHours: n } : null;
-  });
+  onSave("#save-office", () => ({
+    officeWeekdays: [...app.querySelectorAll<HTMLInputElement>(".office-day:checked")].map(c => Number(c.value)),
+    officeSince: val("#office-since") || null,
+  }), rerender);
+  onSave("#save-break-penalty", () => {
+    const n = num("#diaper-debt-hours");
+    return ok(n) ? { breakPenalty: val("#break-penalty") === "cage" ? "cage" : "diaper", diaperDebtHours: n } : null;
+  }, rerender);
+  onSave("#save-escalation", () => {
+    const d = num("#debt-deadline"), h = num("#escalation-hours");
+    return ok(d, h) && d >= 0.5 ? { debtDeadlineDays: d, escalationCageHours: h } : null;
+  }, rerender);
+  onSave("#save-caps", () => {
+    const a = num("#diaper-cap"), b = num("#cage-cap");
+    return ok(a, b) ? { diaperDebtCapHours: a, cageDebtCapHours: b } : null;
+  }, rerender);
   const addExcuse = async (btn: HTMLButtonElement, e: Parameters<typeof api.addExcuse>[0]) => {
     try { await api.addExcuse(e); rerender(); }
     catch (err) { flash(btn, errorText(err)); }
@@ -537,7 +554,7 @@ export async function renderAdmin(app: HTMLElement, navigate: Navigate) {
   });
   app.querySelectorAll<HTMLButtonElement>(".excuse-gap-btn").forEach(btn => btn.addEventListener("click", () => {
     const reason = app.querySelector<HTMLSelectElement>(`#gap-reason-${btn.dataset.i}`)!.value as ExcuseReason;
-    void addExcuse(btn, { reason, start: Number(btn.dataset.start), end: Number(btn.dataset.end) });
+    void addExcuse(btn, { reason, start: Number(btn.dataset.start), end: Number(btn.dataset.end), untilBack: !!btn.dataset.untilBack });
   }));
   app.querySelectorAll<HTMLButtonElement>(".delete-excuse-btn").forEach(btn => btn.addEventListener("click", async () => {
     await api.deleteExcuse(btn.dataset.id!);
@@ -556,61 +573,6 @@ export async function renderAdmin(app: HTMLElement, navigate: Navigate) {
     await api.disconnect("chaster");
     rerender();
   });
-
-  $("#load-locks-btn")?.addEventListener("click", async (e) => {
-    const btn    = e.currentTarget as HTMLButtonElement;
-    const lockStatus = $("#lock-status")!;
-    const picker = $("#lock-picker")!;
-    btn.disabled = true; btn.textContent = "Loading…";
-    try {
-      const locks = await api.locks();
-      if (locks.length === 0) {
-        lockStatus.textContent = "No locks found on your Chaster account.";
-        return;
-      }
-      picker.style.display = "block";
-      picker.innerHTML = `
-        <select id="lock-select" class="setting-select" style="flex:1;min-width:180px">
-          <option value="">— choose a lock —</option>
-          ${locks.map(l => `<option value="${escapeHtml(l._id)}">${escapeHtml(l.title || l._id)} (${escapeHtml(l.status)})</option>`).join("")}
-        </select>
-        <button id="pick-lock-btn" class="primary" style="margin-left:8px">Select</button>
-      `;
-      picker.querySelector("#pick-lock-btn")!.addEventListener("click", async () => {
-        const id = picker.querySelector<HTMLSelectElement>("#lock-select")!.value;
-        if (!id) return;
-        await api.saveSettings({ targetLockId: id });
-        rerender();
-      });
-    } catch (err) {
-      lockStatus.textContent = errorText(err);
-    } finally {
-      btn.disabled = false; btn.textContent = "Load my locks";
-    }
-  });
-
-  $("#create-lock-btn")?.addEventListener("click", async (e) => {
-    const btn = e.currentTarget as HTMLButtonElement;
-    if (!confirm("Create a new 1-hour self-lock on Chaster for the panel to steer?")) return;
-    btn.disabled = true; btn.textContent = "Creating…";
-    try {
-      await api.createLock();
-      rerender();
-    } catch (err) {
-      $("#lock-status")!.textContent = errorText(err);
-      btn.disabled = false; btn.textContent = "Create new lock";
-    }
-  });
-
-  $("#clear-lock-btn")?.addEventListener("click", async () => {
-    await api.saveSettings({ targetLockId: null });
-    rerender();
-  });
-
-  onSave("#save-lock-id-btn", () => {
-    const id = val("#lock-id-input").trim();
-    return id ? { targetLockId: id } : null;
-  }, rerender);
 
   // ── Lookback ──
   onSave("#save-lookback-btn", () => {
@@ -670,55 +632,28 @@ export async function renderAdmin(app: HTMLElement, navigate: Navigate) {
     rerender();
   });
 
-  // ── Event log ──
-  $("#sync-events-btn")!.addEventListener("click", async (e) => {
-    const btn = e.currentTarget as HTMLButtonElement;
-    btn.disabled = true; btn.textContent = "Applying…";
-    try {
-      await api.sync();
-      flash(btn, "Done!");
-      setTimeout(rerender, 1000);
-    } catch (err) {
-      flash(btn, errorText(err));
-    }
-  });
-  $("#retry-events-btn")!.addEventListener("click", async () => {
-    await api.retryEvents();
-    setTimeout(rerender, 1500);
-  });
-  $("#clear-events-btn")!.addEventListener("click", async () => {
-    if (!confirm("Clear the event log? Events still inside the lookback window will be recalculated and applied again on the next sync.")) return;
-    await api.clearEvents();
-    rerender();
-  });
 }
 
-// ── Event log HTML helper ─────────────────────────────────────────────────────
+// ── Debt ledger HTML ──────────────────────────────────────────────────────────
 
-function renderEventLogHtml(events: PanelEvent[]): string {
-  const log = [...events].sort((a, b) => b.triggeredAt - a.triggeredAt).slice(0, 50);
-  if (log.length === 0) return `<p class="muted">No events yet. Set a lookback date and run a sync.</p>`;
-
-  return `<div class="event-log">${log.map(ev => {
-    const isPun  = ev.type.startsWith("punishment_");
-    const isInfo = ev.deltaMs === 0;
-    const icon   = isPun ? "⚠️" : isInfo ? "🏆" : "✨";
-    const cls    = isPun ? "event-log-row--punishment" : isInfo ? "event-log-row--info" : "event-log-row--reward";
-    const delta  = formatEventDelta(ev.deltaMs);
-    const status = ev.error
-      ? `<span class="event-status event-status--error" title="${escapeHtml(ev.error)}">failed</span>`
-      : !ev.applied && ev.deltaMs !== 0
-        ? `<span class="event-status event-status--pending">pending</span>`
-        : `<span class="event-status event-status--ok">applied</span>`;
-    const d = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "short" }).format(new Date(ev.triggeredAt));
-    return `<div class="event-log-row ${cls}">
-      <span class="event-icon">${icon}</span>
-      <span class="event-desc">${escapeHtml(ev.description)}</span>
-      ${delta ? `<span class="event-delta">${escapeHtml(delta)}</span>` : ""}
-      <span class="event-time">${d}</span>
-      ${status}
+function renderLedgerHtml(ledger: Ledger | null): string {
+  if (!ledger) return `<p class="muted">Off until a lookback date is set.</p>`;
+  const f = (ms: number) => formatEventDelta(ms).replace(/ debt$/, "").replace(/^\+/, "");
+  const when = (ms: number) => new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "short" }).format(new Date(ms));
+  const summary = `<p>🍼 ${f(ledger.diaperOwedMs) || "0h"} diaper debt${ledger.progressMs > 0 ? ` (${f(ledger.progressMs)} done this stretch)` : ""}${ledger.nextDeadline ? `, due ${when(ledger.nextDeadline)}` : ""}<br>
+    🔒 ${f(ledger.cageOwedMs) || "0h"} cage debt</p>`;
+  const rows = [...ledger.items].sort((a, b) => b.at - a.at).slice(0, 50).map(i => {
+    const status = i.status === "open" ? `${f(i.owedMs - i.paidMs)} left` : i.status;
+    const cls = i.status === "paid" ? "event-status--ok" : i.status === "open" ? "event-status--pending" : "event-status--error";
+    return `<div class="event-log-row">
+      <span class="event-icon">${i.kind === "cage" ? "🔒" : "🍼"}</span>
+      <span class="event-desc">${escapeHtml(i.description)}</span>
+      <span class="event-delta">${f(i.owedMs)}</span>
+      <span class="event-time">${when(i.at)}</span>
+      <span class="event-status ${cls}">${escapeHtml(status)}</span>
     </div>`;
-  }).join("")}</div>`;
+  }).join("");
+  return summary + (rows ? `<div class="event-log">${rows}</div>` : `<p class="muted">No debt since the lookback date.</p>`);
 }
 
 // ── Breaks card ───────────────────────────────────────────────────────────────
@@ -749,7 +684,7 @@ function recentGaps(changes: Change[], thresholdMs: number, now: number): Array<
 
 function breaksCardHtml(s: Settings, excuses: Excuse[], changes: Change[]): string {
   const now = Date.now();
-  const iv = effectiveExcuses(excuses, s.wolfHoursPerWeek, now);
+  const iv = allIntervals(excuses, s, changes, now);
   const threshold = streakBreakMs(s);
   const gaps = recentGaps(changes, threshold, now);
   const used = wolfHoursUsed(excuses, s.wolfHoursPerWeek, now);
@@ -759,14 +694,14 @@ function breaksCardHtml(s: Settings, excuses: Excuse[], changes: Change[]): stri
     const counts = longestUnexcused(g.start, g.end, iv) >= threshold;
     const reason = gapReason(g.start, g.end, iv);
     const hours = Math.round((g.end - g.start) / 3_600_000);
-    // An ongoing break gets an excuse for the next 12h; add another if it runs longer
-    const exEnd = g.ongoing ? now + 12 * 3_600_000 : g.end;
+    // An ongoing break is excused until you're back in padding (capped at 14 days)
+    const exEnd = g.ongoing ? g.start + 14 * 86_400_000 : g.end;
     return `<div class="event-log-row">
       <span class="event-desc">${escapeHtml(fmtRange(g.start, g.end))}${g.ongoing ? " (ongoing)" : ""} · ${hours}h</span>
       <span class="event-status ${counts ? "event-status--error" : "event-status--ok"}">${
         counts ? (reason ? "partly excused" : "counts as a break") : `${EXCUSE_REASONS[reason!].emoji} excused`}</span>
       ${counts ? `<select id="gap-reason-${i}" class="setting-select">${reasonOptions()}</select>
-        <button class="primary excuse-gap-btn" data-i="${i}" data-start="${g.start}" data-end="${exEnd}">Excuse</button>` : ""}
+        <button class="primary excuse-gap-btn" data-i="${i}" data-start="${g.start}" data-end="${exEnd}" data-until-back="${g.ongoing ? 1 : ""}">${g.ongoing ? "Excuse until I'm back" : "Excuse"}</button>` : ""}
     </div>`;
   }).join("");
 
@@ -813,14 +748,14 @@ function breaksCardHtml(s: Settings, excuses: Excuse[], changes: Change[]): stri
             </div>
           </div>
 
-          <div class="setting-row">
-            <label class="setting-label" for="grace-hours">Grace before punishing</label>
-            <div class="setting-control">
-              <input id="grace-hours" type="number" min="0" max="72" step="1" class="setting-input" value="${s.punishmentGraceHours}" />
-              <span class="setting-unit">hours</span>
-              <button id="save-grace-hours" class="primary">Save</button>
-            </div>
-          </div>
+          <p class="setting-section-label" style="margin-top:16px">🏫 Regular office days</p>
+          <p class="muted" style="font-size:0.8em">Excused like a planned daycare day, except days you were padded during work hours.</p>
+          <div class="setting-row"><div class="setting-control" style="flex-wrap:wrap">
+            ${["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map((d, i) => `<label class="setting-unit"><input type="checkbox" class="office-day" value="${i}" ${s.officeWeekdays.includes(i) ? "checked" : ""}/> ${d}</label>`).join("")}
+            <span class="setting-unit">since</span>
+            <input id="office-since" type="date" class="setting-input" value="${s.officeSince ?? ""}" />
+            <button id="save-office" class="primary">Save</button>
+          </div></div>
 
           ${excuseRows ? `<p class="setting-section-label" style="margin-top:16px">Recent and planned</p><div class="event-log">${excuseRows}</div>` : ""}
         </div>

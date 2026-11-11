@@ -1,4 +1,3 @@
-import { randomInt } from "node:crypto";
 import type { ChasterLock } from "../src/core/types";
 import { config } from "./config";
 import { readData, writeData } from "./store";
@@ -41,7 +40,7 @@ async function failText(res: Response): Promise<string> {
 }
 
 export async function fetchLocks(): Promise<ChasterLock[]> {
-  const res = await chasterFetch("/locks");
+  const res = await chasterFetch("/locks?status=all");   // past sessions count toward cage debt too
   if (!res.ok) throw new Error(`Chaster locks fetch failed: ${await failText(res)}`);
   const data = await res.json() as ChasterLock[] | { locks?: ChasterLock[]; data?: ChasterLock[] };
   if (Array.isArray(data)) return data;
@@ -60,55 +59,10 @@ export async function syncLocks(): Promise<LockCache> {
   return cache;
 }
 
-/**
- * Create a new 1-hour self-lock for the panel to steer. Only ever run on an
- * explicit admin click — never from the background sync.
- */
-export async function createLock(): Promise<string> {
-  // Step 1: create a combination code.
-  const alphabet = "0123456789abcdefghjkmnpqrstvwxyz";
-  const code = Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join("");
-  const codeRes = await chasterFetch("/combinations/code", { method: "POST", body: { code } });
-  if (!codeRes.ok) throw new Error(`Failed to create combination: ${await failText(codeRes)}`);
-  const { combinationId } = await codeRes.json() as { combinationId: string };
-
-  // Step 2: create the lock. All required fields per API spec including nullable ones.
-  const lockRes = await chasterFetch("/locks", {
-    method: "POST",
-    body: {
-      lockType: "chastity",
-      minDuration: 3600,
-      maxDuration: 3600,
-      maxLimitDuration: null,
-      minLimitDuration: null,
-      displayRemainingTime: true,
-      limitLockTime: true,
-      combinationId,
-      extensions: [],
-      allowSessionOffer: false,
-      isTestLock: false,
-      hideTimeLogs: false,
-    },
-  });
-  if (!lockRes.ok) throw new Error(`Failed to create lock: ${await failText(lockRes)}`);
-  const data = await lockRes.json() as { lockId?: string; _id?: string; id?: string };
-  const id = data.lockId ?? data._id ?? data.id;
-  if (!id) throw new Error("No lock ID returned from Chaster");
-
-  // Step 3: convert to self-lock so the same account has keyholder access,
-  // enabling time removal (rewards) as well as time addition (punishments).
-  const selfRes = await chasterFetch(`/locks/${id}/convert-to-self-lock`, { method: "POST" });
-  if (!selfRes.ok) {
-    // Non-fatal — lock still usable for adding time (punishments only)
-    console.warn(`[chaster] convert-to-self-lock failed: ${await failText(selfRes)}`);
-  }
-  return id;
-}
-
-export async function updateLockTime(lockId: string, deltaSeconds: number): Promise<void> {
-  const res = await chasterFetch(`/locks/${encodeURIComponent(lockId)}/update-time`, {
-    method: "POST",
-    body:   { duration: deltaSeconds },
-  });
-  if (!res.ok) throw new Error(`Failed to update lock time: ${await failText(res)}`);
+/** Locked time from every session, for paying off cage debt (stints add up). */
+export function lockIntervals(now = Date.now()): Array<[number, number]> {
+  return (loadLocks()?.locks ?? []).map(l => [
+    new Date(l.startDate).getTime(),
+    l.endDate ? new Date(l.endDate).getTime() : now,
+  ] as [number, number]).filter(([a, b]) => b > a);
 }
