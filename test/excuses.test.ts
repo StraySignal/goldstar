@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { computeEvents } from "../src/core/events";
 import { daycareWindow, effectiveExcuses, gapReason, longestUnexcused, wolfHoursUsed } from "../src/core/excuses";
-import { calculatePunishment } from "../src/core/punishment";
 import { normalizeSettings } from "../src/core/settings";
 import { calculateStreaks } from "../src/core/streak";
 import type { Excuse } from "../src/core/types";
@@ -48,18 +47,11 @@ describe("gap logic", () => {
     expect(paused.currentMs).toBe((48 - 24) * H);          // Mon 08:00 → Wed 08:00 minus the 24h break
   });
 
-  it("excused breaks aren't punished", () => {
-    const now = at("2026-11-04T08:00");
-    expect(calculatePunishment(changes, 8 * H, 24 * H, null, now).infractions).toHaveLength(1);
-    expect(calculatePunishment(changes, 8 * H, 24 * H, null, now, office).infractions).toHaveLength(0);
-  });
-
   it("the event engine skips excused breaks", () => {
     const s = normalizeSettings({ lookbackStart: at("2026-11-01T00:00") });
     const now = at("2026-11-04T08:00");
-    expect(computeEvents(changes, s, now).filter(e => e.type === "punishment_streak_break")).toHaveLength(1);
-    expect(computeEvents(changes, s, now, [{ id: "d", reason: "daycare", ...daycareWindow("2026-11-03"), createdAt: 0 }])
-      .filter(e => e.type === "punishment_streak_break")).toHaveLength(0);
+    expect(computeEvents(changes, s, now).events.filter(e => e.type === "punishment_streak_break")).toHaveLength(1);
+    expect(computeEvents(changes, s, now, office).events.filter(e => e.type === "punishment_streak_break")).toHaveLength(0);
   });
 });
 
@@ -83,5 +75,22 @@ describe("wolf mode allowance", () => {
   it("future time doesn't use up allowance", () => {
     const iv = effectiveExcuses([ex("wolf", "2026-11-03T08:00", "2026-11-03T20:00")], 8, at("2026-11-03T10:00"));
     expect((iv[0].end - iv[0].start) / H).toBe(2);
+  });
+});
+
+describe("until back and office days", () => {
+  it("an until-back excuse ends when the next change starts", async () => {
+    const iv = effectiveExcuses([{ id: "u", reason: "wolf", start: at("2026-11-02T18:00"), end: at("2026-11-09T18:00"), createdAt: 0, untilBack: true }],
+      100, at("2026-11-05T00:00"), changes);
+    expect(iv[0].end).toBe(at("2026-11-03T18:00"));
+  });
+
+  it("regular office days count unless padded during work hours", async () => {
+    const { officeIntervals } = await import("../src/core/excuses");
+    const s = normalizeSettings({ officeWeekdays: [2], officeSince: "2026-11-01" });   // Tuesdays
+    const iv = officeIntervals(s, changes, at("2026-11-11T20:00"));
+    expect(iv.map(i => i.start)).toEqual([daycareWindow("2026-11-03").start, daycareWindow("2026-11-10").start]);
+    const paddedTue = [...changes, change("2026-11-10T09:00", "2026-11-10T13:00")];
+    expect(officeIntervals(s, paddedTue, at("2026-11-11T20:00"))).toHaveLength(1);
   });
 });

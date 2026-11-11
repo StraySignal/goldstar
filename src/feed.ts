@@ -8,6 +8,8 @@ const NO_DIAPER_THRESHOLD_MS = 30 * 60 * 1000; // 30 min
 
 export interface FeedOptions {
   punishmentPerInfractionMs?: number;
+  /** What each counted break costs, for the tag text. */
+  penaltyKind?: "diaper" | "cage";
   /** Breaks before this time (the lookback date) never show a punishment tag; null = none do. */
   countFrom?: number | null;
   streakBreakThresholdMs?: number;
@@ -93,7 +95,7 @@ export function renderFeed(container: HTMLElement, changes: Change[], opts: Feed
   if (latestEnd != null && latestEnd < Date.now()) {
     const ongoingMs = Date.now() - latestEnd;
     const g = gapInfo(latestEnd, Date.now());
-    timeline.appendChild(renderNoDiaperItem(ongoingMs, true, g.punish, g.reason));
+    timeline.appendChild(renderNoDiaperItem(ongoingMs, true, g.punish, g.reason, opts.penaltyKind));
     timeline.appendChild(renderConnector(GAP_MIN_PX));
     // Events between latestEnd and latestStart (i.e. during the current gap)
     appendEventsInRange(timeline, latestEnd, latestStart - 1);
@@ -134,7 +136,7 @@ export function renderFeed(container: HTMLElement, changes: Change[], opts: Feed
       if (nextGap > NO_DIAPER_THRESHOLD_MS) {
         const g = olderEnd !== null && thiStart !== null ? gapInfo(olderEnd, thiStart) : { punish: undefined, reason: null };
         timeline.appendChild(renderConnector(GAP_MIN_PX));
-        timeline.appendChild(renderNoDiaperItem(nextGap, false, g.punish, g.reason));
+        timeline.appendChild(renderNoDiaperItem(nextGap, false, g.punish, g.reason, opts.penaltyKind));
         timeline.appendChild(renderConnector(GAP_MIN_PX));
       } else {
         timeline.appendChild(renderConnector(gapHeight(nextGap)));
@@ -164,22 +166,17 @@ function renderEventItem(ev: PanelEvent): HTMLElement {
 
   const dot = document.createElement("span");
   const isPunishment = ev.type.startsWith("punishment_");
-  const isInfo       = ev.deltaMs === 0;
+  const isInfo       = ev.debtMs === 0;
   dot.className = `tl-dot tl-dot--event${isPunishment ? " tl-dot--punishment" : isInfo ? " tl-dot--info" : " tl-dot--reward"}`;
   item.appendChild(dot);
 
   const card = document.createElement("article");
   card.className = `event-card${isPunishment ? " event-card--punishment" : isInfo ? " event-card--info" : " event-card--reward"}`;
 
-  const icon = isPunishment ? "⚠️" : isInfo ? "🏆" : "✨";
-  const delta = formatEventDelta(ev.deltaMs);
+  const icon = isPunishment ? (ev.debtKind === "cage" ? "🔒" : "🍼") : isInfo ? "🏆" : "✨";
+  const delta = formatEventDelta(ev.debtMs, ev.debtKind);
   const d = new Date(ev.triggeredAt);
   const dateStr = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(d);
-  const statusTag = ev.error
-    ? `<span class="event-status event-status--error">failed</span>`
-    : !ev.applied && ev.deltaMs !== 0
-      ? `<span class="event-status event-status--pending">pending</span>`
-      : "";
 
   card.innerHTML = `
     <span class="event-icon">${icon}</span>
@@ -189,7 +186,6 @@ function renderEventItem(ev: PanelEvent): HTMLElement {
     </div>
     <div class="event-meta">
       <span class="event-time">${dateStr}</span>
-      ${statusTag}
     </div>
   `;
   item.appendChild(card);
@@ -203,7 +199,7 @@ function renderConnector(heightPx: number): HTMLElement {
   return el;
 }
 
-function renderNoDiaperItem(ms: number, ongoing = false, punishmentMs?: number, reason: keyof typeof EXCUSE_REASONS | null = null): HTMLElement {
+function renderNoDiaperItem(ms: number, ongoing = false, punishmentMs?: number, reason: keyof typeof EXCUSE_REASONS | null = null, penaltyKind: "diaper" | "cage" = "diaper"): HTMLElement {
   const item = document.createElement("div");
   item.className = "tl-item";
 
@@ -215,7 +211,7 @@ function renderNoDiaperItem(ms: number, ongoing = false, punishmentMs?: number, 
   card.className = `entry entry--none${ongoing ? " entry--ongoing" : ""}${punishmentMs ? " entry--infraction" : ""}`;
   const durLabel = ongoing ? `${formatDuration(ms)} and counting` : formatDuration(ms);
   const punishmentTag = punishmentMs
-    ? `<span class="punishment-tag">+${formatDuration(punishmentMs)} punishment</span>`
+    ? `<span class="punishment-tag">+${formatDuration(punishmentMs)} ${penaltyKind === "cage" ? "cage" : "diaper"} debt</span>`
     : "";
   const label = reason ? `${EXCUSE_REASONS[reason].emoji} ${EXCUSE_REASONS[reason].label}` : "😢 Taking a break!";
   if (reason) card.classList.add("entry--excused");

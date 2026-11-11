@@ -19,7 +19,11 @@ export function addExcuse(body: Record<string, unknown>): Excuse {
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) throw new Error("start must be before end");
   if (end - start > MAX_SPAN_MS) throw new Error("an excuse can cover at most 14 days");
   const note = typeof body.note === "string" ? body.note.trim().slice(0, 200) : "";
-  const ex: Excuse = { id: randomUUID(), reason: body.reason, start, end, createdAt: Date.now(), ...(note ? { note } : {}) };
+  const ex: Excuse = {
+    id: randomUUID(), reason: body.reason, start, end, createdAt: Date.now(),
+    ...(note ? { note } : {}),
+    ...(body.untilBack === true ? { untilBack: true } : {}),
+  };
   writeData("excuses.json", [...loadExcuses(), ex]);
   return ex;
 }

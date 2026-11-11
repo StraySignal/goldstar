@@ -1,6 +1,6 @@
 // Excused breaks: time out of padding that has a valid reason. An excused stretch
 // doesn't count toward a streak break or punishment; it pauses the streak instead.
-import type { Excuse, ExcuseReason } from "./types";
+import type { Change, Excuse, ExcuseReason, Settings } from "./types";
 
 export const EXCUSE_REASONS: Record<ExcuseReason, { label: string; emoji: string }> = {
   daycare: { label: "At daycare",        emoji: "🏫" },
@@ -43,10 +43,17 @@ function nextWeek(ws: number): number {
  * allowance (local Mon-Sun); wolf time past the allowance isn't excused.
  * Time after `now` never uses up allowance.
  */
-export function effectiveExcuses(excuses: Excuse[], wolfHoursPerWeek: number, now = Date.now()): Interval[] {
+export function effectiveExcuses(excuses: Excuse[], wolfHoursPerWeek: number, now = Date.now(), changes: Change[] = []): Interval[] {
   const out: Interval[] = [];
   const used = new Map<number, number>();
-  for (const ex of [...excuses].sort((a, b) => a.start - b.start)) {
+  // "Until I'm back": the excuse ends when the next change starts (or now, while still out)
+  const starts = changes.filter(c => c.startTime).map(c => new Date(c.startTime!).getTime()).sort((a, b) => a - b);
+  const resolved = excuses.map(ex => {
+    if (!ex.untilBack) return ex;
+    const back = starts.find(t => t > ex.start);
+    return { ...ex, end: Math.min(ex.end, back ?? now) };
+  });
+  for (const ex of resolved.sort((a, b) => a.start - b.start)) {
     if (!(ex.end > ex.start)) continue;
     if (ex.reason !== "wolf") { out.push({ start: ex.start, end: ex.end, reason: ex.reason }); continue; }
     // Split at week boundaries and spend each week's allowance in order
@@ -112,4 +119,40 @@ export function gapReason(start: number, end: number, intervals: Interval[]): Ex
   let best: ExcuseReason | null = null, bestMs = 0;
   for (const [r, ms] of by) if (ms > bestMs) { best = r; bestMs = ms; }
   return best;
+}
+
+/** True if any change was being worn between 10:00 and 16:00 that local day. */
+function paddedAtWork(day: Date, changes: Change[], now: number): boolean {
+  const a = new Date(day); a.setHours(10, 0, 0, 0);
+  const b = new Date(day); b.setHours(16, 0, 0, 0);
+  return changes.some(c => {
+    if (!c.startTime) return false;
+    const s = new Date(c.startTime).getTime(), e = c.endTime ? new Date(c.endTime).getTime() : now;
+    return s < b.getTime() && e > a.getTime();
+  });
+}
+
+/**
+ * Regular office days as daycare intervals, from settings.officeSince up to today.
+ * Sig never wears to work, so a day he was padded during work hours wasn't an office day.
+ */
+export function officeIntervals(s: Settings, changes: Change[], now = Date.now()): Interval[] {
+  if (!s.officeSince || s.officeWeekdays.length === 0) return [];
+  const out: Interval[] = [];
+  const day = new Date(`${s.officeSince}T00:00`);
+  const today = new Date(now); today.setHours(0, 0, 0, 0);
+  for (; day <= today; day.setDate(day.getDate() + 1)) {
+    if (!s.officeWeekdays.includes(day.getDay())) continue;
+    const date = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+    const w = daycareWindow(date);
+    // Today's office day can't be judged until work hours are over
+    if (day.getTime() === today.getTime() && new Date(now).getHours() < 16) { out.push({ ...w, reason: "daycare" }); continue; }
+    if (!paddedAtWork(day, changes, now)) out.push({ ...w, reason: "daycare" });
+  }
+  return out;
+}
+
+/** Every excused interval that counts: stored excuses (wolf capped, until-back resolved) plus office days. */
+export function allIntervals(excuses: Excuse[], s: Settings, changes: Change[], now = Date.now()): Interval[] {
+  return [...effectiveExcuses(excuses, s.wolfHoursPerWeek, now, changes), ...officeIntervals(s, changes, now)];
 }

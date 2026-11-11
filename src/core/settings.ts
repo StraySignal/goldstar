@@ -29,7 +29,14 @@ export const DEFAULT_SETTINGS: Settings = {
   vacationStart: null,
   vacationEnd: null,
   wolfHoursPerWeek: 8,
-  punishmentGraceHours: 12,
+  breakPenalty: "diaper",
+  diaperDebtHours: 12,
+  debtDeadlineDays: 3,
+  escalationCageHours: 24,
+  diaperDebtCapHours: 48,
+  cageDebtCapHours: 72,
+  officeWeekdays: [],
+  officeSince: null,
 };
 
 // ── Coercion helpers ──────────────────────────────────────────────────────────
@@ -103,7 +110,16 @@ export function normalizeSettings(raw: unknown): Settings {
     vacationStart:         timestamp(r.vacationStart),
     vacationEnd:           timestamp(r.vacationEnd),
     wolfHoursPerWeek:      num(r.wolfHoursPerWeek, d.wolfHoursPerWeek, 0),
-    punishmentGraceHours:  num(r.punishmentGraceHours, d.punishmentGraceHours, 0),
+    breakPenalty:          r.breakPenalty === "cage" ? "cage" : "diaper",
+    diaperDebtHours:       num(r.diaperDebtHours, d.diaperDebtHours, 0),
+    debtDeadlineDays:      num(r.debtDeadlineDays, d.debtDeadlineDays, 0.5),
+    escalationCageHours:   num(r.escalationCageHours, d.escalationCageHours, 0),
+    diaperDebtCapHours:    num(r.diaperDebtCapHours, d.diaperDebtCapHours, 0),
+    cageDebtCapHours:      num(r.cageDebtCapHours, d.cageDebtCapHours, 0),
+    officeWeekdays:        Array.isArray(r.officeWeekdays)
+      ? [...new Set(r.officeWeekdays.map(Number).filter(n => Number.isInteger(n) && n >= 0 && n <= 6))].sort()
+      : d.officeWeekdays,
+    officeSince:           typeof r.officeSince === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r.officeSince) ? r.officeSince : null,
   };
 }
 

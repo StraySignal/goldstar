@@ -1,4 +1,5 @@
-import { effectiveExcuses, excusedMs, longestUnexcused, type Interval } from "./excuses";
+import { allIntervals, excusedMs, longestUnexcused, type Interval } from "./excuses";
+import { computeLedger, type Charge, type Credit, type Ledger } from "./ledger";
 import type { Change, Excuse, PanelEvent, Settings } from "./types";
 import { isInVacation, punishmentMs, streakBreakMs } from "./settings";
 
@@ -90,13 +91,20 @@ function computeStreakSegments(changes: Change[], breakThresholdMs: number, inte
 
 // ── Event computation (pure, no side effects) ─────────────────────────────────
 
-export function computeEvents(changes: Change[], s: Settings, now = Date.now(), excuses: Excuse[] = []): PanelEvent[] {
-  const lookback = s.lookbackStart;
-  if (!lookback) return []; // events disabled until user sets a lookback date
+interface Computed { events: PanelEvent[]; charges: Charge[]; credits: Credit[] }
 
-  const events: PanelEvent[] = [];
+/**
+ * Work out every punishment and reward since the lookback date. Nothing is sent
+ * anywhere: punishments become debt in the ledger (see ledger.ts), rewards pay it off.
+ */
+export function computeEvents(changes: Change[], s: Settings, now = Date.now(), iv: Interval[] = []): Computed {
+  const lookback = s.lookbackStart;
+  const events: PanelEvent[] = [], charges: Charge[] = [], credits: Credit[] = [];
+  if (!lookback) return { events, charges, credits }; // off until a lookback date is set
+
   const breakThresholdMs = streakBreakMs(s);
-  const iv = effectiveExcuses(excuses, s.wolfHoursPerWeek, now);
+  const breakKind = s.breakPenalty;
+  const breakMs   = breakKind === "diaper" ? s.diaperDebtHours * 3_600_000 : punishmentMs(s);
 
   const sorted = [...changes]
     .filter(c => c.startTime)
@@ -118,8 +126,7 @@ export function computeEvents(changes: Change[], s: Settings, now = Date.now(), 
   }
 
   // ── 1. Streak break punishments ─────────────────────────────────────────
-  const punMs = punishmentMs(s);
-  if (punMs > 0) {
+  if (breakMs > 0) {
     for (let i = 0; i < sorted.length - 1; i++) {
       const newer   = sorted[i];
       const older   = sorted[i + 1];
@@ -132,14 +139,10 @@ export function computeEvents(changes: Change[], s: Settings, now = Date.now(), 
       if (isInVacation(s, oEnd)) continue;
       if (milestoneWindows.some(w => oEnd >= w.start && oEnd < w.end)) continue; // forgiven
 
-      events.push({
-        id: `break:${oEnd}`,
-        type: "punishment_streak_break",
-        triggeredAt: oEnd,
-        description: `Streak break (${formatMs(gap)} gap)`,
-        deltaMs: punMs,
-        applied: false,
-      });
+      const description = `Streak break (${formatMs(gap)} gap)`;
+      events.push({ id: `break:${oEnd}`, type: "punishment_streak_break", triggeredAt: oEnd, description, debtMs: breakMs, debtKind: breakKind });
+      // The debt starts once back in padding, so a long break can't escalate before it's over
+      charges.push({ id: `break:${oEnd}`, kind: breakKind, at: nStart, ms: breakMs, description });
     }
 
     // Ongoing gap from newest change
@@ -153,9 +156,9 @@ export function computeEvents(changes: Change[], s: Settings, now = Date.now(), 
           id: `break:${latestEnd}`,
           type: "punishment_streak_break",
           triggeredAt: latestEnd,
-          description: `Streak break — ongoing (${formatMs(now - latestEnd)})`,
-          deltaMs: punMs,
-          applied: false,
+          description: `Streak break — ongoing (${formatMs(now - latestEnd)}); debt starts when back in padding`,
+          debtMs: breakMs,
+          debtKind: breakKind,
         });
       }
     }
@@ -185,9 +188,9 @@ export function computeEvents(changes: Change[], s: Settings, now = Date.now(), 
             type: "reward_overnight_wear",
             triggeredAt: w.end,
             description: `Overnight wear reward — ${dateStr}`,
-            deltaMs: -oRewardMs,
-            applied: false,
+            debtMs: -oRewardMs,
           });
+          credits.push({ id: `overnight-reward:${dateStr}`, at: w.end, ms: oRewardMs, description: `Overnight wear reward — ${dateStr}` });
         } else if (!wore && oPunishEnabled && oPunishMs > 0 && !isInVacation(s, w.start)
                    && excusedMs(w.start, w.end, iv) < (w.end - w.start) / 2) {
           events.push({
@@ -195,9 +198,10 @@ export function computeEvents(changes: Change[], s: Settings, now = Date.now(), 
             type: "punishment_overnight_miss",
             triggeredAt: w.end,
             description: `Overnight miss — ${dateStr}`,
-            deltaMs: oPunishMs,
-            applied: false,
+            debtMs: oPunishMs,
+            debtKind: "cage",
           });
+          charges.push({ id: `overnight-miss:${dateStr}`, kind: "cage", at: w.end, ms: oPunishMs, description: `Overnight miss — ${dateStr}` });
         }
       }
       cur.setDate(cur.getDate() + 1);
@@ -219,9 +223,9 @@ export function computeEvents(changes: Change[], s: Settings, now = Date.now(), 
           type: "reward_streak_days",
           triggeredAt: tMs,
           description: `${n}-day streak reward`,
-          deltaMs: -rMs,
-          applied: false,
+          debtMs: -rMs,
         });
+        credits.push({ id: `streak-reward:${seg.startMs}:${n}`, at: tMs, ms: rMs, description: `${n}-day streak reward` });
       }
     }
   }
@@ -243,9 +247,7 @@ export function computeEvents(changes: Change[], s: Settings, now = Date.now(), 
           type: "reward_milestone_dayoff",
           triggeredAt: mMs,
           description: `${n}-day milestone — day off available (${s.milestoneWindowHours}h window)`,
-          deltaMs: 0,
-          applied: true, // informational, no lock action
-          appliedAt: mMs,
+          debtMs: 0,
         });
 
         const windowEnd = mMs + windowMs;
@@ -263,52 +265,44 @@ export function computeEvents(changes: Change[], s: Settings, now = Date.now(), 
             type: "punishment_milestone_miss",
             triggeredAt: windowEnd,
             description: `${n}-day milestone — did not lock back up within ${s.milestoneWindowHours}h`,
-            deltaMs: missPunMs,
-            applied: false,
+            debtMs: missPunMs,
+            debtKind: "cage",
           });
+          charges.push({ id: `milestone-miss:${seg.startMs}:${n}`, kind: "cage", at: windowEnd, ms: missPunMs, description: `${n}-day milestone missed` });
         }
       }
     }
   }
 
-  return events;
+  return { events, charges, credits };
 }
 
-// ── Event log merge ───────────────────────────────────────────────────────────
+export interface Status { events: PanelEvent[]; ledger: Ledger | null; intervals: Interval[] }
 
-/**
- * Add newly computed events to the stored log. Entries already in the log are
- * never replaced, so an applied event can't be applied twice.
- */
-export function mergeEventLog(log: PanelEvent[], computed: PanelEvent[], now = Date.now()): PanelEvent[] {
-  // Events not applied yet that no longer compute (e.g. the break was excused) are dropped
-  const current = new Set(computed.map(e => e.id));
-  const kept   = log.filter(e => e.applied || current.has(e.id));
-  const known  = new Set(kept.map(e => e.id));
-  const merged = [...kept];
-  for (const ev of computed) {
-    if (!known.has(ev.id)) {
-      merged.push({ ...ev, seenAt: now });
-      known.add(ev.id);
-    }
+/** Events plus the debt ledger, everything derived from history. Shared by server and browser. */
+export function computeStatus(
+  changes: Change[], s: Settings, now: number, excuses: Excuse[], lockIntervals: Array<[number, number]>,
+): Status {
+  const intervals = allIntervals(excuses, s, changes, now);
+  const { events, charges, credits } = computeEvents(changes, s, now, intervals);
+  if (!s.lookbackStart) return { events, ledger: null, intervals };
+  const ledger = computeLedger({ changes, settings: s, now, intervals, lockIntervals, charges, rewards: credits });
+  for (const e of ledger.escalations) {
+    events.push({ id: e.id, type: "punishment_debt_escalated", triggeredAt: e.at, description: "Diaper debt unpaid by the deadline", debtMs: e.ms, debtKind: "cage" });
   }
-  return merged;
-}
-
-/** Unapplied events whose grace period is over (graceMs after the server first saw them). */
-export function pendingEvents(log: PanelEvent[], now = Date.now(), graceMs = 0): PanelEvent[] {
-  return log.filter(e => !e.applied && e.deltaMs !== 0 && (e.seenAt ?? 0) + graceMs <= now);
+  return { events: events.sort((a, b) => b.triggeredAt - a.triggeredAt), ledger, intervals };
 }
 
 // ── Utilities ─────────────────────────────────────────────────────────────────
 
-export function formatEventDelta(deltaMs: number): string {
+export function formatEventDelta(deltaMs: number, kind?: "diaper" | "cage"): string {
   if (deltaMs === 0) return "";
   const abs  = Math.abs(deltaMs);
   const h    = Math.floor(abs / 3_600_000);
   const d    = Math.floor(h / 24);
   const label = d >= 1 ? (h % 24 ? `${d}d ${h % 24}h` : `${d}d`) : `${h}h`;
-  return deltaMs > 0 ? `+${label} to lock` : `-${label} from lock`;
+  const what = kind === "cage" ? "cage debt" : kind === "diaper" ? "diaper debt" : "debt";
+  return deltaMs > 0 ? `+${label} ${what}` : `-${label} debt`;
 }
 
 function formatMs(ms: number): string {

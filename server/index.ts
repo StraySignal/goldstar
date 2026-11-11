@@ -7,10 +7,11 @@ import {
   adminConfigured, clearLoginFailures, clientIp, endSession, isLoggedIn,
   loginBlocked, passwordMatches, recordLoginFailure, startSession,
 } from "./auth";
-import { chasterTokens, createLock, fetchLocks, loadLocks } from "./chaster";
+import { computeStatus } from "../src/core/events";
+import { chasterTokens, loadLocks, lockIntervals } from "./chaster";
 import { config } from "./config";
 import { dsTokens, loadChanges, loadTypes } from "./dstash";
-import { clearEventLog, lastSyncError, loadEventLog, retryFailedEvents, runSync, startSyncLoop } from "./engine";
+import { lastSyncError, runSync, startSyncLoop } from "./engine";
 import { addExcuse, deleteExcuse, loadExcuses } from "./excuses";
 import { loadSettings, updateSettings } from "./settings";
 import { writeData } from "./store";
@@ -102,15 +103,18 @@ const publicRoutes: Record<string, Handler> = {
     const cache    = loadChanges();
     const chaster  = settings.chasterEnabled && !!chasterTokens.load();
     const locks    = chaster ? loadLocks() : null;
+    const changes  = cache?.changes ?? [];
+    const excuses  = loadExcuses();
+    const status   = computeStatus(changes, settings, Date.now(), excuses, chaster ? lockIntervals() : []);
     const body: FeedResponse = {
-      changes:    cache?.changes ?? [],
+      changes,
       syncedAt:   cache?.syncedAt ?? null,
       types:      loadTypes(),
-      // Public copy: no Chaster error text or lock IDs
-      events:     loadEventLog().map(({ error, lockId: _lockId, ...e }) => ({ ...e, error: error ? "failed" : undefined })),
+      events:     status.events,
+      ledger:     status.ledger,
       locks:      locks ? [...locks.locks].sort((a, b) => lockStartMs(b) - lockStartMs(a)) : null,
       locksError: !!locks?.error,
-      excuses:    loadExcuses().map(({ note: _note, ...e }) => e),
+      excuses:    excuses.map(({ note: _note, ...e }) => e),
       settings:   { ...settings, targetLockId: null },
     };
     json(res, body);
@@ -196,39 +200,17 @@ const adminRoutes: Record<string, Handler> = {
     json(res, { ok: true });
   },
 
-  "GET /api/admin/chaster/locks": async (_req, res) => json(res, await fetchLocks()),
-
-  "POST /api/admin/chaster/create-lock": async (_req, res) => {
-    const id = await createLock();
-    json(res, updateSettings({ targetLockId: id }));
-  },
-
-  "GET /api/admin/events": (_req, res) => json(res, loadEventLog()),
-
   "GET /api/admin/excuses": (_req, res) => json(res, loadExcuses()),
 
   "POST /api/admin/excuses": async (req, res) => {
     let ex;
     try { ex = addExcuse(await readJson(req)); }
     catch (err) { throw err instanceof HttpError ? err : new HttpError(400, (err as Error).message); }
-    void runSync().catch(() => {});   // re-evaluate pending punishments now
     json(res, ex);
   },
 
   "POST /api/admin/excuses/delete": async (req, res) => {
     deleteExcuse(str((await readJson(req)).id, "id"));
-    void runSync().catch(() => {});
-    json(res, { ok: true });
-  },
-
-  "POST /api/admin/events/clear": (_req, res) => {
-    clearEventLog();
-    json(res, { ok: true });
-  },
-
-  "POST /api/admin/events/retry": (_req, res) => {
-    retryFailedEvents();
-    void runSync().catch(() => {});
     json(res, { ok: true });
   },
 };
