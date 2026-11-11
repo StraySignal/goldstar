@@ -20,7 +20,10 @@ export function renderPublic(app: HTMLElement) {
   app.innerHTML = `
     <header class="topbar">
       <h1>Recent changes</h1>
-      <a href="/admin" class="admin-link" aria-label="Admin" title="Admin">⚙️</a>
+      <span>
+        <button id="share-btn" class="admin-link" aria-label="Share" title="Share a link with a fresh preview">🔗</button>
+        <a href="/admin" class="admin-link" aria-label="Admin" title="Admin">⚙️</a>
+      </span>
     </header>
     <div id="streak-banner"></div>
     <div id="punishment-banner"></div>
@@ -30,6 +33,15 @@ export function renderPublic(app: HTMLElement) {
       <div id="lock-timeline"></div>
     </div>
   `;
+  // Apps cache link previews per URL, so each share gets its own (fresh) link
+  app.querySelector<HTMLButtonElement>("#share-btn")!.addEventListener("click", async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    const url = `${location.origin}/?t=${Date.now().toString(36)}`;
+    try {
+      if (navigator.share) await navigator.share({ url });
+      else { await navigator.clipboard.writeText(url); btn.textContent = "✅"; setTimeout(() => (btn.textContent = "🔗"), 1500); }
+    } catch { /* share sheet closed */ }
+  });
   void loadFeed();
   stopPublicRefresh();
   // The server does the syncing; the page just re-reads its cache
