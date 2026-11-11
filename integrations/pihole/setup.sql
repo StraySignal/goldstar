@@ -65,6 +65,7 @@ INSERT INTO gs_clients VALUES
   ('AA:BB:CC:DD:EE:FF', 'device',            'mine'),
   ('AA:BB:CC:DD:EE:FF', 'device',            'mine'),
   ('AA:BB:CC:DD:EE:FF', 'device',          'mine'),
+  ('AA:BB:CC:DD:EE:FF', 'device', 'mine'),
   ('AA:BB:CC:DD:EE:FF', 'device',      'mine'),
   ('AA:BB:CC:DD:EE:FF', 'device',       'mine'),
   ('AA:BB:CC:DD:EE:FF', 'device',             'mine'),
