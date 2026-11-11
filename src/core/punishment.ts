@@ -1,6 +1,5 @@
-import type { Change } from "./api";
-import type { ChasterLock } from "./chaster";
-import { lockStartMs, lockEndMs } from "./chaster";
+import type { Change, ChasterLock } from "./types";
+import { lockStartMs, lockEndMs } from "./locks";
 
 export interface InfractionInfo {
   gapStartMs: number;
@@ -22,8 +21,8 @@ export function calculatePunishment(
   breakThresholdMs: number,
   punishmentPerInfractionMs: number,
   locks: ChasterLock[] | null, // null = Chaster not connected
+  now = Date.now(),
 ): PunishmentReport {
-  const now = Date.now();
   const chasterConnected = locks !== null;
   const infractions: InfractionInfo[] = [];
 
@@ -69,7 +68,7 @@ export function calculatePunishment(
     const punishmentEpoch = infractions[infractions.length - 1].gapStartMs;
     for (const lock of locks!) {
       const start = Math.max(lockStartMs(lock), punishmentEpoch);
-      const end = lockEndMs(lock);
+      const end = lockEndMs(lock, now);
       if (end > start) totalServedMs += end - start;
     }
   }

@@ -1,175 +1,86 @@
-const AUTH_URL = "https://account.diapstash.com/oidc/auth";
-const TOKEN_URL = "https://account.diapstash.com/oidc/token";
-const SCOPES = "cloud-sync.history cloud-sync.types offline_access";
-const STORAGE_KEY = "dstash.tokens";
-const PKCE_KEY = "dstash.pkce";
+// Starts the OAuth sign-in in the browser (PKCE) and hands the returned code to
+// our server, which does the token exchange and keeps the tokens.
+import { api, type Provider } from "./api";
 
-export interface TokenSet {
-  access_token: string;
-  refresh_token?: string;
-  expires_at: number;
-  scope?: string;
-}
+const PKCE_KEY = "oauth.pkce";
 
-interface PkceState {
-  verifier: string;
-  state: string;
-}
+const PROVIDERS: Record<Provider, { authUrl: string; scopes: string; extra?: Record<string, string> }> = {
+  dstash: {
+    authUrl: "https://account.diapstash.com/oidc/auth",
+    scopes:  "cloud-sync.history cloud-sync.types offline_access",
+    extra:   { prompt: "consent" },
+  },
+  chaster: {
+    authUrl: "https://sso.chaster.app/auth/realms/app/protocol/openid-connect/auth",
+    scopes:  "locks keyholder profile",
+  },
+};
 
-function b64url(buf: ArrayBuffer): string {
-  const bytes = new Uint8Array(buf);
+interface PkceState { provider: Provider; verifier: string; state: string }
+
+function b64url(bytes: Uint8Array): string {
   let bin = "";
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  for (const b of bytes) bin += String.fromCharCode(b);
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function randomString(bytes = 32): string {
-  const arr = new Uint8Array(bytes);
-  crypto.getRandomValues(arr);
-  return b64url(arr.buffer);
+function randomString(bytes: number): string {
+  return b64url(crypto.getRandomValues(new Uint8Array(bytes)));
 }
 
-async function sha256(input: string): Promise<ArrayBuffer> {
-  return crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
-}
-
-function clientId(): string {
-  const id = import.meta.env.VITE_DS_CLIENT_ID;
-  if (!id) throw new Error("VITE_DS_CLIENT_ID is not set. See .env.example.");
-  return id;
-}
-
+// Must match the redirect URL registered with DiapStash and Chaster
 function redirectUri(): string {
   return `${location.origin}/`;
 }
 
-export function loadTokens(): TokenSet | null {
-  const raw = localStorage.getItem(STORAGE_KEY);
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as TokenSet;
-  } catch {
-    return null;
-  }
-}
+export async function startLogin(provider: Provider, clientId: string): Promise<void> {
+  if (!crypto?.subtle) throw new Error("HTTPS required — sign-in doesn't work over plain HTTP.");
+  if (!clientId) throw new Error(`No client ID configured for ${provider} — set it in the server's .env`);
 
-function saveTokens(t: TokenSet) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(t));
-  // Push to server so background sync can use them (fire-and-forget)
-  fetch("/api/admin/tokens/dstash", {
-    method:  "POST",
-    headers: { "Content-Type": "application/json" },
-    body:    JSON.stringify(t),
-  }).catch(err => console.warn("Token push to server failed:", err));
-}
+  const verifier  = randomString(48);
+  const challenge = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+  const state     = randomString(16);
+  sessionStorage.setItem(PKCE_KEY, JSON.stringify({ provider, verifier, state } satisfies PkceState));
 
-export function clearTokens() {
-  localStorage.removeItem(STORAGE_KEY);
-}
-
-export async function startLogin(): Promise<void> {
-  if (!crypto?.subtle) {
-    throw new Error(
-      "HTTPS required — crypto.subtle is unavailable over plain HTTP. " +
-      "Access the panel via HTTPS, or see the README for server setup instructions."
-    );
-  }
-  const verifier = randomString(48);
-  const challenge = b64url(await sha256(verifier));
-  const state = randomString(16);
-  sessionStorage.setItem(PKCE_KEY, JSON.stringify({ verifier, state } satisfies PkceState));
-
+  const p = PROVIDERS[provider];
   const params = new URLSearchParams({
-    client_id: clientId(),
-    redirect_uri: redirectUri(),
-    response_type: "code",
-    scope: SCOPES,
-    code_challenge: challenge,
+    client_id:             clientId,
+    redirect_uri:          redirectUri(),
+    response_type:         "code",
+    scope:                 p.scopes,
+    code_challenge:        challenge,
     code_challenge_method: "S256",
     state,
-    prompt: "consent",
+    ...p.extra,
   });
-  location.assign(`${AUTH_URL}?${params.toString()}`);
+  location.assign(`${p.authUrl}?${params}`);
 }
 
-export async function handleCallback(): Promise<TokenSet | null> {
-  const url = new URL(location.href);
-  const code = url.searchParams.get("code");
-  const returnedState = url.searchParams.get("state");
+/**
+ * If this page load is an OAuth redirect, finish it. Returns the provider that
+ * was connected, or null when there was nothing to handle.
+ */
+export async function handleCallback(): Promise<Provider | null> {
+  const url   = new URL(location.href);
+  const code  = url.searchParams.get("code");
   const error = url.searchParams.get("error");
+  if (!code && !error) return null;
+
+  const clean = () => history.replaceState({}, "", location.pathname);
+  const raw   = sessionStorage.getItem(PKCE_KEY);
+  sessionStorage.removeItem(PKCE_KEY);
 
   if (error) {
+    clean();
     const desc = url.searchParams.get("error_description") ?? "";
-    history.replaceState({}, "", location.pathname);
-    throw new Error(`OAuth error: ${error}${desc ? ` — ${desc}` : ""}`);
+    throw new Error(`Sign-in error: ${error}${desc ? ` — ${desc}` : ""}`);
   }
-  if (!code) return null;
+  if (!raw) { clean(); return null; }
 
-  const raw = sessionStorage.getItem(PKCE_KEY);
-  if (!raw) return null; // no DiapStash PKCE state — this is a Chaster callback
-  sessionStorage.removeItem(PKCE_KEY);
   const pkce = JSON.parse(raw) as PkceState;
-  if (returnedState !== pkce.state) throw new Error("OAuth state mismatch");
+  if (url.searchParams.get("state") !== pkce.state) { clean(); throw new Error("Sign-in state mismatch — try again"); }
 
-  const body = new URLSearchParams({
-    grant_type: "authorization_code",
-    code,
-    redirect_uri: redirectUri(),
-    client_id: clientId(),
-    code_verifier: pkce.verifier,
-  });
-  const res = await fetch(TOKEN_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body,
-  });
-  if (!res.ok) throw new Error(`Token exchange failed: ${res.status} ${await res.text()}`);
-  const tokens = toTokenSet(await res.json());
-  saveTokens(tokens);
-  history.replaceState({}, "", location.pathname);
-  return tokens;
-}
-
-async function refresh(refreshToken: string): Promise<TokenSet> {
-  const body = new URLSearchParams({
-    grant_type: "refresh_token",
-    refresh_token: refreshToken,
-    client_id: clientId(),
-  });
-  const res = await fetch(TOKEN_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body,
-  });
-  if (!res.ok) throw new Error(`Refresh failed: ${res.status}`);
-  const tokens = toTokenSet(await res.json());
-  saveTokens(tokens);
-  return tokens;
-}
-
-function toTokenSet(raw: {
-  access_token: string;
-  refresh_token?: string;
-  expires_in: number;
-  scope?: string;
-}): TokenSet {
-  return {
-    access_token: raw.access_token,
-    refresh_token: raw.refresh_token,
-    expires_at: Date.now() + raw.expires_in * 1000,
-    scope: raw.scope,
-  };
-}
-
-export async function getAccessToken(): Promise<string | null> {
-  const t = loadTokens();
-  if (!t) return null;
-  if (Date.now() < t.expires_at - 30_000) return t.access_token;
-  if (!t.refresh_token) return null;
-  try {
-    return (await refresh(t.refresh_token)).access_token;
-  } catch {
-    clearTokens();
-    return null;
-  }
+  await api.exchange(pkce.provider, code!, pkce.verifier, redirectUri());
+  clean();
+  return pkce.provider;
 }

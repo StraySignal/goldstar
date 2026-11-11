@@ -1,4 +1,4 @@
-import type { Change } from "./api";
+import type { Change } from "./types";
 
 export interface StreakInfo {
   currentMs: number;
@@ -8,7 +8,8 @@ export interface StreakInfo {
   isActive: boolean;
 }
 
-// Inclusive count of UTC calendar days spanned by [startMs, endMs].
+// Inclusive count of UTC calendar days (note: UTC, unlike the event engine,
+// which uses the server's local time zone for overnight windows and milestones) spanned by [startMs, endMs].
 // e.g. a change started day 1 and latest is day 30 → 30 days.
 function calendarDaysSpanned(startMs: number, endMs: number): number {
   const startDay = Math.floor(startMs / 86_400_000);
@@ -16,12 +17,11 @@ function calendarDaysSpanned(startMs: number, endMs: number): number {
   return endDay - startDay + 1;
 }
 
-export function calculateStreaks(changes: Change[], breakThresholdMs: number): StreakInfo {
+export function calculateStreaks(changes: Change[], breakThresholdMs: number, now = Date.now()): StreakInfo {
   if (changes.length === 0) {
     return { currentMs: 0, currentDays: 0, longestMs: 0, longestDays: 0, isActive: false };
   }
 
-  const now = Date.now();
   const latest = changes[0];
   const latestEndMs = latest.endTime ? new Date(latest.endTime).getTime() : null;
 

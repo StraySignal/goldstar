@@ -140,3 +140,4 @@ vite.config.ts.timestamp-*
 
 # Server-side data (tokens, change cache — never commit)
 data/
+dist-server
