@@ -95,7 +95,7 @@ configure() {
   echo ""
   echo -e "  ${DIM}• DiapStash — https://account.diapstash.com › API Access tab${NC}"
   echo -e "  ${DIM}  App type:  Javascript Web App${NC}"
-  echo -e "  ${DIM}  Redirect:  https://your-domain.com/${NC}"
+  echo -e "  ${DIM}  Redirect:  https://your-domain.com/admin${NC}"
   echo -e "  ${DIM}  Origin:    https://your-domain.com${NC}"
   echo -e "  ${DIM}  Scopes:    cloud-sync.history, cloud-sync.types, offline_access${NC}"
   echo ""
