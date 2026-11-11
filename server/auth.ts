@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { config } from "./config";
 import { readData, writeData } from "./store";
 
-const COOKIE      = "panel_session";
+const COOKIE      = "goldstar_session";
 const SESSION_TTL = 30 * 86_400_000;
 
 type Sessions = Record<string, number>; // sha256(token) → expiry

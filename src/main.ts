@@ -19,7 +19,7 @@ async function route() {
 function renderError(err: unknown) {
   app.innerHTML = `
     <div class="login">
-      <h1>dstash panel</h1>
+      <h1>Goldstar</h1>
       <p class="status error">${escapeHtml(errorText(err))}</p>
       <button class="primary" id="retry-btn">Back to admin</button>
     </div>

@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# dstash-panel installer
-# Usage: bash -c "$(curl -fsSL https://raw.githubusercontent.com/StraySignal/dstash-panel/develop/install.sh)"
+# Goldstar installer
+# Usage: bash -c "$(curl -fsSL https://raw.githubusercontent.com/StraySignal/goldstar/develop/install.sh)"
 set -euo pipefail
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
-REPO_URL="https://github.com/StraySignal/dstash-panel.git"
+REPO_URL="https://github.com/StraySignal/goldstar.git"
 BRANCH="develop"
-INSTALL_DIR="/opt/dstash-panel"
-SERVICE_NAME="dstash-panel"
+INSTALL_DIR="/opt/goldstar"
+SERVICE_NAME="goldstar"
 PORT=3000
-UPDATE_CMD="/usr/local/bin/dstash-update"
-SERVICE_USER="dstash"
+UPDATE_CMD="/usr/local/bin/goldstar-update"
+SERVICE_USER="goldstar"
 
 # ── Colours ───────────────────────────────────────────────────────────────────
 
@@ -70,7 +70,7 @@ clone_repo() {
 
   if [[ -d "$INSTALL_DIR/.git" ]]; then
     msg_warn "Repo already exists at $INSTALL_DIR"
-    msg_warn "Run 'dstash-update' to pull the latest version."
+    msg_warn "Run 'goldstar-update' to pull the latest version."
     return
   fi
 
@@ -176,7 +176,7 @@ install_service() {
 
   cat > "/etc/systemd/system/${SERVICE_NAME}.service" <<EOF
 [Unit]
-Description=dstash panel
+Description=Goldstar
 After=network.target
 
 [Service]
@@ -205,20 +205,20 @@ EOF
 install_motd() {
   msg_step "Installing login status banner"
 
-  cat > /etc/update-motd.d/99-dstash-panel <<MOTD
+  cat > /etc/update-motd.d/99-goldstar <<MOTD
 #!/usr/bin/env bash
-SVC="dstash-panel"
+SVC="goldstar"
 STATUS=\$(systemctl is-active "\$SVC" 2>/dev/null || echo "unknown")
 case "\$STATUS" in
   active)   ICON="●"; CLR="\033[0;32m" ;;
   inactive) ICON="○"; CLR="\033[0;33m" ;;
   *)        ICON="✘"; CLR="\033[0;31m" ;;
 esac
-echo -e "  \${CLR}\${ICON}\033[0m  dstash-panel  \${STATUS}  │  port ${PORT}"
+echo -e "  \${CLR}\${ICON}\033[0m  goldstar  \${STATUS}  │  port ${PORT}"
 MOTD
 
-  chmod +x /etc/update-motd.d/99-dstash-panel
-  msg_ok "Banner installed (/etc/update-motd.d/99-dstash-panel)"
+  chmod +x /etc/update-motd.d/99-goldstar
+  msg_ok "Banner installed (/etc/update-motd.d/99-goldstar)"
 }
 
 # ── Update command ────────────────────────────────────────────────────────────
@@ -240,12 +240,12 @@ systemctl stop "\${SERVICE_NAME}"
 echo "Pulling latest (\${BRANCH})..."
 cd "\${INSTALL_DIR}"
 
-[[ -f .env ]] && cp .env /tmp/dstash-panel.env.bak
+[[ -f .env ]] && cp .env /tmp/goldstar.env.bak
 
 git fetch --depth 1 origin "\${BRANCH}" -q
 git reset --hard "origin/\${BRANCH}" -q
 
-[[ ! -f .env && -f /tmp/dstash-panel.env.bak ]] && cp /tmp/dstash-panel.env.bak .env
+[[ ! -f .env && -f /tmp/goldstar.env.bak ]] && cp /tmp/goldstar.env.bak .env
 
 echo "Installing packages..."
 npm ci --silent
@@ -272,7 +272,7 @@ EOF
 
 main() {
   echo ""
-  echo -e "${BOLD}  dstash-panel installer${NC}"
+  echo -e "${BOLD}  Goldstar installer${NC}"
   echo -e "${DIM}  ─────────────────────────────────────────${NC}"
 
   check_root
@@ -296,7 +296,7 @@ main() {
   echo -e "  with a cert) at port ${PORT}, then open https://your-domain.com/admin,"
   echo -e "  log in with your admin password and connect DiapStash."
   echo ""
-  echo -e "  ${DIM}dstash-update               pull and rebuild from ${BRANCH}${NC}"
+  echo -e "  ${DIM}goldstar-update               pull and rebuild from ${BRANCH}${NC}"
   echo -e "  ${DIM}journalctl -u ${SERVICE_NAME} -f   live logs${NC}"
   echo ""
 }

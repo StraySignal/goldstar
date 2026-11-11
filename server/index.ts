@@ -241,7 +241,7 @@ createServer(async (req, res) => {
     else res.end();
   }
 }).listen(config.port, config.host, () => {
-  console.log(`dstash-panel: http://localhost:${config.port}`);
+  console.log(`goldstar: http://localhost:${config.port}`);
   if (!adminConfigured()) console.warn("ADMIN_PASSWORD is not set — the admin page is disabled until you set it in .env");
   if (!config.dsClientId) console.warn("DS_CLIENT_ID is not set — DiapStash sign-in won't work");
   if (process.env.TZ) console.log(`time zone: ${process.env.TZ}`);
