@@ -70,7 +70,7 @@ async function loadFeed() {
   status.textContent = `${shown.length} of ${changes.length} changes · synced ${syncedAt}`;
 
   renderStreakBanner(changes, settings, intervals);
-  renderPunishmentBanner(changes, settings, data.locks, data.locksError, intervals);
+  renderPunishmentBanner(changes, settings, intervals);
   renderLockTimeline(settings, data.locks, data.locksError);
 
   const oldestShownMs = shown.length && shown[shown.length - 1].startTime
@@ -78,6 +78,7 @@ async function loadFeed() {
     : 0;
   renderFeed(feed, shown, {
     punishmentPerInfractionMs: punishmentMs(settings) > 0 ? punishmentMs(settings) : undefined,
+    countFrom:                 settings.lookbackStart,
     streakBreakThresholdMs:    streakBreakMs(settings),
     events:                    data.events.filter(e => e.triggeredAt >= oldestShownMs - 7 * 86_400_000),
     types:                     data.types,
@@ -124,31 +125,27 @@ function renderStreakBanner(changes: Change[], settings: Settings, intervals: In
 
 // ── Punishment banner ─────────────────────────────────────────────────────────
 
-function renderPunishmentBanner(changes: Change[], settings: Settings, locks: ChasterLock[] | null, locksError: boolean, intervals: Interval[]) {
+// Only breaks since the lookback date count (fresh start); with no lookback set,
+// nothing is owed. Chaster enforces its own time, so this only reports Goldstar's tally.
+function renderPunishmentBanner(changes: Change[], settings: Settings, intervals: Interval[]) {
   const banner = document.getElementById("punishment-banner");
   if (!banner) return;
 
   const perBreak = punishmentMs(settings);
-  if (perBreak <= 0) { banner.innerHTML = ""; return; }
+  const since = settings.lookbackStart;
+  if (perBreak <= 0 || !since) { banner.innerHTML = ""; return; }
 
-  const report = calculatePunishment(changes, streakBreakMs(settings), perBreak, locks, Date.now(), intervals);
-  if (report.totalOwedMs <= 0) { banner.innerHTML = ""; return; }
+  const report = calculatePunishment(changes, streakBreakMs(settings), perBreak, null, Date.now(), intervals);
+  const counted = report.infractions.filter(i => i.gapStartMs >= since);
+  if (counted.length === 0) { banner.innerHTML = ""; return; }
 
-  const cleared = report.remainingMs <= 0;
-  const servedInfo = report.chasterConnected
-    ? `<span class="punishment-served">${formatMs(report.totalServedMs)} served in Chaster</span>`
-    : locksError
-      ? `<span class="punishment-served muted">⚠ Could not load Chaster locks</span>`
-      : `<span class="punishment-served muted">Chaster not connected — time served isn't tracked</span>`;
-
+  const sinceStr = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(since));
   banner.innerHTML = `
-    <div class="punishment-banner${cleared ? " punishment-banner--cleared" : ""}">
-      <span class="punishment-icon">${cleared ? "✅" : "⚠️"}</span>
+    <div class="punishment-banner">
+      <span class="punishment-icon">⚠️</span>
       <div class="punishment-body">
-        ${cleared
-          ? `<strong>Punishment cleared!</strong> ${formatMs(report.totalOwedMs)} served.`
-          : `<strong>${formatMs(report.remainingMs)} outstanding</strong> of ${formatMs(report.totalOwedMs)} total`}
-        ${!cleared ? servedInfo : ""}
+        <strong>${counted.length} break${counted.length === 1 ? "" : "s"}</strong> since ${sinceStr}
+        <span class="punishment-served">${formatMs(counted.length * perBreak)} of punishment</span>
       </div>
     </div>
   `;

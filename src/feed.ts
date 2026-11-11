@@ -8,6 +8,8 @@ const NO_DIAPER_THRESHOLD_MS = 30 * 60 * 1000; // 30 min
 
 export interface FeedOptions {
   punishmentPerInfractionMs?: number;
+  /** Breaks before this time (the lookback date) never show a punishment tag; null = none do. */
+  countFrom?: number | null;
   streakBreakThresholdMs?: number;
   events?: PanelEvent[];
   types?: Record<number, TypeRef | null>;
@@ -59,7 +61,8 @@ export function renderFeed(container: HTMLElement, changes: Change[], opts: Feed
   // Punishment tag (if any) and excuse label for a gap
   function gapInfo(start: number, end: number): { punish?: number; reason: ReturnType<typeof gapReason> } {
     const reason = gapReason(start, end, intervals);
-    const counts = longestUnexcused(start, end, intervals) >= breakThresholdMs;
+    const counts = opts.countFrom != null && start >= opts.countFrom
+      && longestUnexcused(start, end, intervals) >= breakThresholdMs;
     return { punish: punishmentMs && counts ? punishmentMs : undefined, reason };
   }
 
