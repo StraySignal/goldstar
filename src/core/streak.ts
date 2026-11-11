@@ -1,4 +1,5 @@
-import type { Change } from "./types";
+import { excusedMs, gapReason, longestUnexcused, type Interval } from "./excuses";
+import type { Change, ExcuseReason } from "./types";
 
 export interface StreakInfo {
   currentMs: number;
@@ -6,6 +7,8 @@ export interface StreakInfo {
   longestMs: number;
   longestDays: number;
   isActive: boolean;
+  /** Set while out of padding on an excused break (the streak is paused, not broken). */
+  onBreak: ExcuseReason | null;
 }
 
 // Inclusive count of UTC calendar days (note: UTC, unlike the event engine,
@@ -17,16 +20,23 @@ function calendarDaysSpanned(startMs: number, endMs: number): number {
   return endDay - startDay + 1;
 }
 
-export function calculateStreaks(changes: Change[], breakThresholdMs: number, now = Date.now()): StreakInfo {
+/**
+ * Excused breaks (intervals) pause a streak: a gap only breaks it when its longest
+ * unexcused stretch passes the threshold, and excused time isn't counted as streak time.
+ */
+export function calculateStreaks(changes: Change[], breakThresholdMs: number, now = Date.now(), intervals: Interval[] = []): StreakInfo {
   if (changes.length === 0) {
-    return { currentMs: 0, currentDays: 0, longestMs: 0, longestDays: 0, isActive: false };
+    return { currentMs: 0, currentDays: 0, longestMs: 0, longestDays: 0, isActive: false, onBreak: null };
   }
 
   const latest = changes[0];
   const latestEndMs = latest.endTime ? new Date(latest.endTime).getTime() : null;
 
-  // Currently wearing if: no end time yet, or ended within the threshold
-  const isActive = !latestEndMs || (now - latestEndMs) < breakThresholdMs;
+  // Currently wearing if: no end time yet, or the unexcused part of the gap is within the threshold
+  const isActive = !latestEndMs || longestUnexcused(latestEndMs, now, intervals) < breakThresholdMs;
+  const onBreak  = latestEndMs && latestEndMs < now && intervals.some(i => i.start <= now && i.end > now)
+    ? gapReason(latestEndMs, now, intervals)
+    : null;
 
   // Split changes (newest→oldest) into runs separated by gaps > threshold
   const runs: Change[][] = [];
@@ -41,7 +51,7 @@ export function calculateStreaks(changes: Change[], breakThresholdMs: number, no
       : new Date(newer.createdAt).getTime();
     const olderEndMs = older.endTime ? new Date(older.endTime).getTime() : null;
 
-    const gap = olderEndMs != null ? newerStartMs - olderEndMs : 0;
+    const gap = olderEndMs != null ? longestUnexcused(olderEndMs, newerStartMs, intervals) : 0;
 
     if (gap > breakThresholdMs) {
       runs.push(currentRun);
@@ -68,8 +78,17 @@ export function calculateStreaks(changes: Change[], breakThresholdMs: number, no
         ? new Date(newest.endTime).getTime()
         : new Date(newest.createdAt).getTime();
 
-    const ms = Math.max(endMs - startMs, 0);
-    const days = ms > 0 ? calendarDaysSpanned(startMs, endMs) : 0;
+    // Excused breaks inside the run pause it: take their time back out
+    let paused = 0;
+    for (let i = 0; i < run.length - 1; i++) {
+      const olderEnd = run[i + 1].endTime ? new Date(run[i + 1].endTime!).getTime() : null;
+      const newerStart = run[i].startTime ? new Date(run[i].startTime!).getTime() : null;
+      if (olderEnd != null && newerStart != null) paused += excusedMs(olderEnd, newerStart, intervals);
+    }
+    if (isNewestRun && isActive && latestEndMs) paused += excusedMs(latestEndMs, now, intervals);
+
+    const ms = Math.max(endMs - startMs - paused, 0);
+    const days = ms > 0 ? Math.max(calendarDaysSpanned(startMs, endMs) - Math.floor(paused / 86_400_000), 1) : 0;
     return { ms, days };
   }
 
@@ -83,6 +102,7 @@ export function calculateStreaks(changes: Change[], breakThresholdMs: number, no
     longestMs: longestStats.ms,
     longestDays: longestStats.days,
     isActive,
+    onBreak,
   };
 }
 

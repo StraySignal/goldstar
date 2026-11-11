@@ -28,6 +28,8 @@ export const DEFAULT_SETTINGS: Settings = {
   milestoneMissPunishmentHours: 48,
   vacationStart: null,
   vacationEnd: null,
+  wolfHoursPerWeek: 8,
+  punishmentGraceHours: 12,
 };
 
 // ── Coercion helpers ──────────────────────────────────────────────────────────
@@ -100,6 +102,8 @@ export function normalizeSettings(raw: unknown): Settings {
     milestoneMissPunishmentHours: num(r.milestoneMissPunishmentHours, d.milestoneMissPunishmentHours, 0),
     vacationStart:         timestamp(r.vacationStart),
     vacationEnd:           timestamp(r.vacationEnd),
+    wolfHoursPerWeek:      num(r.wolfHoursPerWeek, d.wolfHoursPerWeek, 0),
+    punishmentGraceHours:  num(r.punishmentGraceHours, d.punishmentGraceHours, 0),
   };
 }
 
