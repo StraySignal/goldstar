@@ -1,5 +1,6 @@
 import type { Change, ChangeDiaper, PanelEvent, TypeRef } from "./core/types";
 import { formatEventDelta } from "./core/events";
+import { EXCUSE_REASONS, gapReason, longestUnexcused, type Interval } from "./core/excuses";
 
 const GAP_MIN_PX = 20;
 const GAP_MAX_PX = 100;
@@ -10,6 +11,8 @@ export interface FeedOptions {
   streakBreakThresholdMs?: number;
   events?: PanelEvent[];
   types?: Record<number, TypeRef | null>;
+  /** Effective excused breaks: shown with their reason and never marked as punishment. */
+  intervals?: Interval[];
 }
 
 export function renderFeed(container: HTMLElement, changes: Change[], opts: FeedOptions = {}): void {
@@ -52,6 +55,13 @@ export function renderFeed(container: HTMLElement, changes: Change[], opts: Feed
 
   const breakThresholdMs = opts.streakBreakThresholdMs ?? NO_DIAPER_THRESHOLD_MS;
   const punishmentMs = opts.punishmentPerInfractionMs;
+  const intervals    = opts.intervals ?? [];
+  // Punishment tag (if any) and excuse label for a gap
+  function gapInfo(start: number, end: number): { punish?: number; reason: ReturnType<typeof gapReason> } {
+    const reason = gapReason(start, end, intervals);
+    const counts = longestUnexcused(start, end, intervals) >= breakThresholdMs;
+    return { punish: punishmentMs && counts ? punishmentMs : undefined, reason };
+  }
 
   // Sort events newest-first; each will be injected once at its natural position.
   const allEvents = [...(opts.events ?? [])].sort((a, b) => b.triggeredAt - a.triggeredAt);
@@ -79,8 +89,8 @@ export function renderFeed(container: HTMLElement, changes: Change[], opts: Feed
   const latestEnd = changes[0].endTime ? new Date(changes[0].endTime).getTime() : null;
   if (latestEnd != null && latestEnd < Date.now()) {
     const ongoingMs = Date.now() - latestEnd;
-    const infPunishment = (punishmentMs && ongoingMs >= breakThresholdMs) ? punishmentMs : undefined;
-    timeline.appendChild(renderNoDiaperItem(ongoingMs, true, infPunishment));
+    const g = gapInfo(latestEnd, Date.now());
+    timeline.appendChild(renderNoDiaperItem(ongoingMs, true, g.punish, g.reason));
     timeline.appendChild(renderConnector(GAP_MIN_PX));
     // Events between latestEnd and latestStart (i.e. during the current gap)
     appendEventsInRange(timeline, latestEnd, latestStart - 1);
@@ -119,9 +129,9 @@ export function renderFeed(container: HTMLElement, changes: Change[], opts: Feed
       const thiStart = change.startTime ? new Date(change.startTime).getTime() : null;
 
       if (nextGap > NO_DIAPER_THRESHOLD_MS) {
-        const infPunishment = (punishmentMs && nextGap >= breakThresholdMs) ? punishmentMs : undefined;
+        const g = olderEnd !== null && thiStart !== null ? gapInfo(olderEnd, thiStart) : { punish: undefined, reason: null };
         timeline.appendChild(renderConnector(GAP_MIN_PX));
-        timeline.appendChild(renderNoDiaperItem(nextGap, false, infPunishment));
+        timeline.appendChild(renderNoDiaperItem(nextGap, false, g.punish, g.reason));
         timeline.appendChild(renderConnector(GAP_MIN_PX));
       } else {
         timeline.appendChild(renderConnector(gapHeight(nextGap)));
@@ -190,7 +200,7 @@ function renderConnector(heightPx: number): HTMLElement {
   return el;
 }
 
-function renderNoDiaperItem(ms: number, ongoing = false, punishmentMs?: number): HTMLElement {
+function renderNoDiaperItem(ms: number, ongoing = false, punishmentMs?: number, reason: keyof typeof EXCUSE_REASONS | null = null): HTMLElement {
   const item = document.createElement("div");
   item.className = "tl-item";
 
@@ -204,7 +214,9 @@ function renderNoDiaperItem(ms: number, ongoing = false, punishmentMs?: number):
   const punishmentTag = punishmentMs
     ? `<span class="punishment-tag">+${formatDuration(punishmentMs)} punishment</span>`
     : "";
-  card.innerHTML = `<span class="no-diaper-label">😢 Taking a break!</span><span class="no-diaper-dur">${durLabel}</span>${punishmentTag}`;
+  const label = reason ? `${EXCUSE_REASONS[reason].emoji} ${EXCUSE_REASONS[reason].label}` : "😢 Taking a break!";
+  if (reason) card.classList.add("entry--excused");
+  card.innerHTML = `<span class="no-diaper-label">${label}</span><span class="no-diaper-dur">${durLabel}</span>${punishmentTag}`;
   item.appendChild(card);
 
   return item;

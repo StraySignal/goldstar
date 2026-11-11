@@ -1,6 +1,6 @@
 // Client for this app's own server. The browser never talks to DiapStash or
 // Chaster APIs directly (only to their sign-in pages).
-import type { AdminStatus, ChasterLock, FeedResponse, PanelEvent, Settings } from "./core/types";
+import type { AdminStatus, ChasterLock, Excuse, ExcuseReason, FeedResponse, PanelEvent, Settings } from "./core/types";
 
 export class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -39,6 +39,11 @@ export const api = {
   events:        () => call<PanelEvent[]>("GET", "/api/admin/events"),
   clearEvents:   () => call("POST", "/api/admin/events/clear"),
   retryEvents:   () => call("POST", "/api/admin/events/retry"),
+
+  excuses:       () => call<Excuse[]>("GET", "/api/admin/excuses"),
+  addExcuse:     (e: { reason: ExcuseReason; start?: number; end?: number; date?: string; note?: string }) =>
+    call<Excuse>("POST", "/api/admin/excuses", e),
+  deleteExcuse:  (id: string) => call("POST", "/api/admin/excuses/delete", { id }),
 };
 
 export type Provider = "dstash" | "chaster";

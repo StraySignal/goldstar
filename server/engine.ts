@@ -1,4 +1,5 @@
 import { computeEvents, mergeEventLog, pendingEvents } from "../src/core/events";
+import { loadExcuses } from "./excuses";
 import type { PanelEvent } from "../src/core/types";
 import { chasterTokens, syncLocks, updateLockTime } from "./chaster";
 import { dsTokens, loadChanges, syncChanges, syncTypes } from "./dstash";
@@ -55,12 +56,15 @@ async function doSync({ full = false }: { full?: boolean }): Promise<void> {
 
   // 3. Events: compute, merge into the log, apply pending ones to the target lock
   if (settings.lookbackStart && changes.length) {
-    let log = mergeEventLog(loadEventLog(), computeEvents(changes, settings));
+    const now = Date.now();
+    let log = mergeEventLog(loadEventLog(), computeEvents(changes, settings, now, loadExcuses()), now);
     writeData("events.json", log);
 
     if (chasterOn && settings.targetLockId) {
       // Events that failed once wait for a manual "retry failed" so a dead lock isn't hammered
-      for (const ev of pendingEvents(log).filter(e => !e.error)) {
+      // Each event waits out the grace period first, so a break can still be excused
+      const graceMs = settings.punishmentGraceHours * 3_600_000;
+      for (const ev of pendingEvents(log, now, graceMs).filter(e => !e.error)) {
         let updated: PanelEvent;
         try {
           await updateLockTime(settings.targetLockId, Math.round(ev.deltaMs / 1000));

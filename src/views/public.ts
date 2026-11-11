@@ -1,4 +1,5 @@
 import { api } from "../api";
+import { EXCUSE_REASONS, effectiveExcuses, type Interval } from "../core/excuses";
 import { lockEndMs, lockStartMs } from "../core/locks";
 import { calculatePunishment } from "../core/punishment";
 import { punishmentMs, streakBreakMs } from "../core/settings";
@@ -50,6 +51,7 @@ async function loadFeed() {
   }
 
   const { changes, settings } = data;
+  const intervals = effectiveExcuses(data.excuses ?? [], settings.wolfHoursPerWeek);
   if (changes.length === 0 && !data.syncedAt) {
     status.textContent = "";
     feed.innerHTML = `
@@ -67,8 +69,8 @@ async function loadFeed() {
     : "never";
   status.textContent = `${shown.length} of ${changes.length} changes · synced ${syncedAt}`;
 
-  renderStreakBanner(changes, settings);
-  renderPunishmentBanner(changes, settings, data.locks, data.locksError);
+  renderStreakBanner(changes, settings, intervals);
+  renderPunishmentBanner(changes, settings, data.locks, data.locksError, intervals);
   renderLockTimeline(settings, data.locks, data.locksError);
 
   const oldestShownMs = shown.length && shown[shown.length - 1].startTime
@@ -79,16 +81,20 @@ async function loadFeed() {
     streakBreakThresholdMs:    streakBreakMs(settings),
     events:                    data.events.filter(e => e.triggeredAt >= oldestShownMs - 7 * 86_400_000),
     types:                     data.types,
+    intervals,
   });
 }
 
 // ── Streak banner ─────────────────────────────────────────────────────────────
 
-function renderStreakBanner(changes: Change[], settings: Settings) {
+function renderStreakBanner(changes: Change[], settings: Settings, intervals: Interval[]) {
   const banner = document.getElementById("streak-banner");
   if (!banner) return;
 
-  const info = calculateStreaks(changes, streakBreakMs(settings));
+  const info = calculateStreaks(changes, streakBreakMs(settings), Date.now(), intervals);
+  const breakNote = info.onBreak
+    ? `<span class="streak-divider">|</span><span class="streak-item">${EXCUSE_REASONS[info.onBreak].emoji} ${EXCUSE_REASONS[info.onBreak].label}, streak paused</span>`
+    : "";
 
   if (!info.isActive && info.currentMs === 0) {
     banner.innerHTML = `
@@ -111,20 +117,21 @@ function renderStreakBanner(changes: Change[], settings: Settings) {
         🏆 <strong>${formatStreakDuration(info.longestMs, info.longestDays)}</strong>
         <span class="streak-sub">longest</span>
       </span>` : ""}
+      ${breakNote}
     </div>
   `;
 }
 
 // ── Punishment banner ─────────────────────────────────────────────────────────
 
-function renderPunishmentBanner(changes: Change[], settings: Settings, locks: ChasterLock[] | null, locksError: boolean) {
+function renderPunishmentBanner(changes: Change[], settings: Settings, locks: ChasterLock[] | null, locksError: boolean, intervals: Interval[]) {
   const banner = document.getElementById("punishment-banner");
   if (!banner) return;
 
   const perBreak = punishmentMs(settings);
   if (perBreak <= 0) { banner.innerHTML = ""; return; }
 
-  const report = calculatePunishment(changes, streakBreakMs(settings), perBreak, locks);
+  const report = calculatePunishment(changes, streakBreakMs(settings), perBreak, locks, Date.now(), intervals);
   if (report.totalOwedMs <= 0) { banner.innerHTML = ""; return; }
 
   const cleared = report.remainingMs <= 0;

@@ -1,7 +1,9 @@
 import { api } from "../api";
 import { formatEventDelta } from "../core/events";
 import { isInVacation } from "../core/settings";
-import type { AdminStatus, PanelEvent, Settings } from "../core/types";
+import { EXCUSE_REASONS, effectiveExcuses, gapReason, longestUnexcused, wolfHoursUsed } from "../core/excuses";
+import { streakBreakMs } from "../core/settings";
+import type { AdminStatus, Change, Excuse, ExcuseReason, PanelEvent, Settings } from "../core/types";
 import { startLogin } from "../oauth";
 import { errorText, escapeHtml, flash, formatDateTime, toLocalDateInput, toLocalInput } from "../util";
 
@@ -50,9 +52,11 @@ function bindBack(app: HTMLElement, navigate: Navigate) {
 // ── Admin panel ───────────────────────────────────────────────────────────────
 
 export async function renderAdmin(app: HTMLElement, navigate: Navigate) {
-  let s: Settings, status: AdminStatus, events: PanelEvent[];
+  let s: Settings, status: AdminStatus, events: PanelEvent[], excuses: Excuse[], changes: Change[];
   try {
-    [s, status, events] = await Promise.all([api.settings(), api.status(), api.events()]);
+    let feed;
+    [s, status, events, excuses, feed] = await Promise.all([api.settings(), api.status(), api.events(), api.excuses(), api.feed()]);
+    changes = feed.changes;
   } catch (err) {
     app.innerHTML = `<div class="login"><h1>Admin</h1><p class="status error">${escapeHtml(errorText(err))}</p></div>`;
     return;
@@ -158,6 +162,8 @@ export async function renderAdmin(app: HTMLElement, navigate: Navigate) {
           </div>
         </div>
       </div>
+
+      ${breaksCardHtml(s, excuses, changes)}
 
     </section>
 
@@ -506,6 +512,38 @@ export async function renderAdmin(app: HTMLElement, navigate: Navigate) {
   });
   onToggle("#show-longest-streak", "showLongestStreak");
 
+  // ── Breaks ──
+  onSave("#save-wolf-hours", () => {
+    const n = num("#wolf-hours");
+    return ok(n) ? { wolfHoursPerWeek: n } : null;
+  }, rerender);
+  onSave("#save-grace-hours", () => {
+    const n = num("#grace-hours");
+    return ok(n) ? { punishmentGraceHours: n } : null;
+  });
+  const addExcuse = async (btn: HTMLButtonElement, e: Parameters<typeof api.addExcuse>[0]) => {
+    try { await api.addExcuse(e); rerender(); }
+    catch (err) { flash(btn, errorText(err)); }
+  };
+  $<HTMLButtonElement>("#add-daycare-btn")?.addEventListener("click", (ev) => {
+    const date = val("#daycare-date");
+    if (date) void addExcuse(ev.currentTarget as HTMLButtonElement, { reason: "daycare", date });
+  });
+  $<HTMLButtonElement>("#add-excuse-btn")?.addEventListener("click", (ev) => {
+    const start = new Date(val("#excuse-start")).getTime(), end = new Date(val("#excuse-end")).getTime();
+    if (!(end > start)) { flash(ev.currentTarget as HTMLButtonElement, "Check the times"); return; }
+    void addExcuse(ev.currentTarget as HTMLButtonElement,
+      { reason: val("#excuse-reason") as ExcuseReason, start, end, note: val("#excuse-note") });
+  });
+  app.querySelectorAll<HTMLButtonElement>(".excuse-gap-btn").forEach(btn => btn.addEventListener("click", () => {
+    const reason = app.querySelector<HTMLSelectElement>(`#gap-reason-${btn.dataset.i}`)!.value as ExcuseReason;
+    void addExcuse(btn, { reason, start: Number(btn.dataset.start), end: Number(btn.dataset.end) });
+  }));
+  app.querySelectorAll<HTMLButtonElement>(".delete-excuse-btn").forEach(btn => btn.addEventListener("click", async () => {
+    await api.deleteExcuse(btn.dataset.id!);
+    rerender();
+  }));
+
   // ── Chaster ──
   onToggle("#chaster-enabled", "chasterEnabled", (on) => {
     const section = $("#chaster-section");
@@ -681,4 +719,110 @@ function renderEventLogHtml(events: PanelEvent[]): string {
       ${status}
     </div>`;
   }).join("")}</div>`;
+}
+
+// ── Breaks card ───────────────────────────────────────────────────────────────
+
+const reasonOptions = (selected?: ExcuseReason) => (Object.keys(EXCUSE_REASONS) as ExcuseReason[])
+  .map(r => `<option value="${r}" ${r === selected ? "selected" : ""}>${EXCUSE_REASONS[r].emoji} ${EXCUSE_REASONS[r].label}</option>`)
+  .join("");
+
+const fmtRange = (a: number, b: number) => {
+  const f = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return `${f.format(new Date(a))} → ${f.format(new Date(b))}`;
+};
+
+/** Gaps over the streak threshold in the last 30 days (plus an ongoing one). */
+function recentGaps(changes: Change[], thresholdMs: number, now: number): Array<{ start: number; end: number; ongoing: boolean }> {
+  const out: Array<{ start: number; end: number; ongoing: boolean }> = [];
+  const since = now - 30 * 86_400_000;
+  const ms = (t: string | null) => (t ? new Date(t).getTime() : null);
+  const latestEnd = changes.length ? ms(changes[0].endTime) : null;
+  if (latestEnd && now - latestEnd >= thresholdMs) out.push({ start: latestEnd, end: now, ongoing: true });
+  for (let i = 0; i < changes.length - 1; i++) {
+    const end = ms(changes[i].startTime), start = ms(changes[i + 1].endTime);
+    if (start == null || end == null || start < since) continue;
+    if (end - start >= thresholdMs) out.push({ start, end, ongoing: false });
+  }
+  return out;
+}
+
+function breaksCardHtml(s: Settings, excuses: Excuse[], changes: Change[]): string {
+  const now = Date.now();
+  const iv = effectiveExcuses(excuses, s.wolfHoursPerWeek, now);
+  const threshold = streakBreakMs(s);
+  const gaps = recentGaps(changes, threshold, now);
+  const used = wolfHoursUsed(excuses, s.wolfHoursPerWeek, now);
+  const recent = [...excuses].filter(e => e.end > now - 30 * 86_400_000).sort((a, b) => b.start - a.start);
+
+  const gapRows = gaps.map((g, i) => {
+    const counts = longestUnexcused(g.start, g.end, iv) >= threshold;
+    const reason = gapReason(g.start, g.end, iv);
+    const hours = Math.round((g.end - g.start) / 3_600_000);
+    // An ongoing break gets an excuse for the next 12h; add another if it runs longer
+    const exEnd = g.ongoing ? now + 12 * 3_600_000 : g.end;
+    return `<div class="event-log-row">
+      <span class="event-desc">${escapeHtml(fmtRange(g.start, g.end))}${g.ongoing ? " (ongoing)" : ""} · ${hours}h</span>
+      <span class="event-status ${counts ? "event-status--error" : "event-status--ok"}">${
+        counts ? (reason ? "partly excused" : "counts as a break") : `${EXCUSE_REASONS[reason!].emoji} excused`}</span>
+      ${counts ? `<select id="gap-reason-${i}" class="setting-select">${reasonOptions()}</select>
+        <button class="primary excuse-gap-btn" data-i="${i}" data-start="${g.start}" data-end="${exEnd}">Excuse</button>` : ""}
+    </div>`;
+  }).join("");
+
+  const excuseRows = recent.map(e => `<div class="event-log-row">
+      <span class="event-icon">${EXCUSE_REASONS[e.reason].emoji}</span>
+      <span class="event-desc">${escapeHtml(EXCUSE_REASONS[e.reason].label)}${e.note ? ` (${escapeHtml(e.note)})` : ""}</span>
+      <span class="event-time">${escapeHtml(fmtRange(e.start, e.end))}</span>
+      <button class="danger delete-excuse-btn" data-id="${escapeHtml(e.id)}">Remove</button>
+    </div>`).join("");
+
+  return `
+      <div class="admin-card">
+        <div class="admin-card-icon">🧸</div>
+        <div class="admin-card-body">
+          <h2>Breaks</h2>
+          <p>Excused breaks pause your streak instead of breaking it, and aren't punished.</p>
+
+          <p class="setting-section-label">Breaks in the last 30 days</p>
+          ${gapRows ? `<div class="event-log">${gapRows}</div>` : `<p class="muted">No breaks over your streak threshold.</p>`}
+
+          <p class="setting-section-label" style="margin-top:16px">Plan a daycare day</p>
+          <p class="muted" style="font-size:0.8em">Covers 5 PM the evening before through noon the day after.</p>
+          <div class="setting-row"><div class="setting-control">
+            <input id="daycare-date" type="date" class="setting-input" />
+            <button id="add-daycare-btn" class="primary">Add</button>
+          </div></div>
+
+          <p class="setting-section-label" style="margin-top:16px">Add a break</p>
+          <div class="setting-row"><div class="setting-control" style="flex-wrap:wrap">
+            <select id="excuse-reason" class="setting-select">${reasonOptions()}</select>
+            <input id="excuse-start" type="datetime-local" class="setting-input" />
+            <input id="excuse-end" type="datetime-local" class="setting-input" />
+            <input id="excuse-note" type="text" class="setting-input" placeholder="note (private)" maxlength="200" />
+            <button id="add-excuse-btn" class="primary">Add</button>
+          </div></div>
+
+          <p class="setting-section-label" style="margin-top:16px">🐺 Wolf mode allowance</p>
+          <div class="setting-row">
+            <label class="setting-label" for="wolf-hours">${used.toFixed(1)}h used this week, allowed</label>
+            <div class="setting-control">
+              <input id="wolf-hours" type="number" min="0" max="168" step="1" class="setting-input" value="${s.wolfHoursPerWeek}" />
+              <span class="setting-unit">h/week</span>
+              <button id="save-wolf-hours" class="primary">Save</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <label class="setting-label" for="grace-hours">Grace before punishing</label>
+            <div class="setting-control">
+              <input id="grace-hours" type="number" min="0" max="72" step="1" class="setting-input" value="${s.punishmentGraceHours}" />
+              <span class="setting-unit">hours</span>
+              <button id="save-grace-hours" class="primary">Save</button>
+            </div>
+          </div>
+
+          ${excuseRows ? `<p class="setting-section-label" style="margin-top:16px">Recent and planned</p><div class="event-log">${excuseRows}</div>` : ""}
+        </div>
+      </div>`;
 }

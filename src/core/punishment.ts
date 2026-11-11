@@ -1,3 +1,4 @@
+import { longestUnexcused, type Interval } from "./excuses";
 import type { Change, ChasterLock } from "./types";
 import { lockStartMs, lockEndMs } from "./locks";
 
@@ -22,6 +23,7 @@ export function calculatePunishment(
   punishmentPerInfractionMs: number,
   locks: ChasterLock[] | null, // null = Chaster not connected
   now = Date.now(),
+  intervals: Interval[] = [], // excused breaks don't count as infractions
 ): PunishmentReport {
   const chasterConnected = locks !== null;
   const infractions: InfractionInfo[] = [];
@@ -30,7 +32,7 @@ export function calculatePunishment(
   if (changes.length > 0) {
     const latest = changes[0];
     const latestEndMs = latest.endTime ? new Date(latest.endTime).getTime() : null;
-    if (latestEndMs && (now - latestEndMs) >= breakThresholdMs) {
+    if (latestEndMs && longestUnexcused(latestEndMs, now, intervals) >= breakThresholdMs) {
       infractions.push({
         gapStartMs: latestEndMs,
         gapEndMs: now,
@@ -50,7 +52,7 @@ export function calculatePunishment(
     const olderEndMs = older.endTime ? new Date(older.endTime).getTime() : null;
     if (!olderEndMs) continue;
     const gap = newerStartMs - olderEndMs;
-    if (gap >= breakThresholdMs) {
+    if (longestUnexcused(olderEndMs, newerStartMs, intervals) >= breakThresholdMs) {
       infractions.push({
         gapStartMs: olderEndMs,
         gapEndMs: newerStartMs,

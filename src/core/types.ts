@@ -64,6 +64,8 @@ export interface PanelEvent {
   deltaMs: number;
   applied: boolean;
   appliedAt?: number;
+  /** When the server first logged it; pending events wait out the grace period from here. */
+  seenAt?: number;
   lockId?: string;
   error?: string;
 }
@@ -99,6 +101,22 @@ export interface Settings {
   milestoneMissPunishmentHours: number;
   vacationStart: number | null;
   vacationEnd: number | null;
+  /** Big bad wolf mode excuses allowed per week (local Mon-Sun). */
+  wolfHoursPerWeek: number;
+  /** Punishments and rewards wait this long before going to Chaster, so a break can be excused first. */
+  punishmentGraceHours: number;
+}
+
+export type ExcuseReason = "daycare" | "gym" | "airing" | "wolf";
+
+/** A stretch of time out of padding with a valid reason. */
+export interface Excuse {
+  id: string;
+  reason: ExcuseReason;
+  start: number;
+  end: number;
+  note?: string;
+  createdAt: number;
 }
 
 /** What the public page gets from GET /api/feed. */
@@ -110,6 +128,8 @@ export interface FeedResponse {
   /** null when Chaster isn't enabled/connected. */
   locks: ChasterLock[] | null;
   locksError: boolean;
+  /** Excused breaks, without private notes. */
+  excuses: Excuse[];
   settings: Settings;
 }
 

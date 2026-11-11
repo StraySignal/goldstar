@@ -559,6 +559,12 @@ button.primary:hover {
   border-color: #c0392b;
 }
 
+/* Excused break: a valid reason, streak paused rather than broken */
+.entry--excused {
+  border-color: #6aa9d8;
+  border-style: dashed;
+}
+
 /* ── Chaster lock timeline (right side) ── */
 
 .lock-tl-empty {

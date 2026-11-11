@@ -1,4 +1,5 @@
-import type { Change, PanelEvent, Settings } from "./types";
+import { effectiveExcuses, excusedMs, longestUnexcused, type Interval } from "./excuses";
+import type { Change, Excuse, PanelEvent, Settings } from "./types";
 import { isInVacation, punishmentMs, streakBreakMs } from "./settings";
 
 // The event engine works in the process's local time zone (overnight windows,
@@ -56,7 +57,7 @@ interface StreakSegment {
   dates: string[]; // sorted calendar dates that have at least one change
 }
 
-function computeStreakSegments(changes: Change[], breakThresholdMs: number): StreakSegment[] {
+function computeStreakSegments(changes: Change[], breakThresholdMs: number, intervals: Interval[]): StreakSegment[] {
   const sorted = [...changes]
     .filter(c => c.startTime)
     .sort((a, b) => new Date(a.startTime!).getTime() - new Date(b.startTime!).getTime());
@@ -73,7 +74,7 @@ function computeStreakSegments(changes: Change[], breakThresholdMs: number): Str
     const cStart = new Date(c.startTime!).getTime();
     const cEnd   = c.endTime ? new Date(c.endTime).getTime() : cStart;
 
-    if (cStart - prevEnd >= breakThresholdMs) {
+    if (longestUnexcused(prevEnd, cStart, intervals) >= breakThresholdMs) {
       segments.push({ startMs: segStart, dates: [...dates].sort() });
       segStart = cStart;
       dates    = new Set<string>();
@@ -89,12 +90,13 @@ function computeStreakSegments(changes: Change[], breakThresholdMs: number): Str
 
 // ── Event computation (pure, no side effects) ─────────────────────────────────
 
-export function computeEvents(changes: Change[], s: Settings, now = Date.now()): PanelEvent[] {
+export function computeEvents(changes: Change[], s: Settings, now = Date.now(), excuses: Excuse[] = []): PanelEvent[] {
   const lookback = s.lookbackStart;
   if (!lookback) return []; // events disabled until user sets a lookback date
 
   const events: PanelEvent[] = [];
   const breakThresholdMs = streakBreakMs(s);
+  const iv = effectiveExcuses(excuses, s.wolfHoursPerWeek, now);
 
   const sorted = [...changes]
     .filter(c => c.startTime)
@@ -104,7 +106,7 @@ export function computeEvents(changes: Change[], s: Settings, now = Date.now()):
   const milestoneWindows: Array<{ start: number; end: number }> = [];
   if (s.milestoneEnabled) {
     const mDays    = s.milestoneDays;
-    const segments = computeStreakSegments(changes, breakThresholdMs);
+    const segments = computeStreakSegments(changes, breakThresholdMs, iv);
     for (const seg of segments) {
       for (let n = mDays; n <= seg.dates.length; n += mDays) {
         const mMs = new Date(seg.dates[n - 1] + "T23:59:59").getTime();
@@ -125,7 +127,7 @@ export function computeEvents(changes: Change[], s: Settings, now = Date.now()):
       const oEnd    = older.endTime ? new Date(older.endTime).getTime() : null;
       if (!oEnd) continue;
       const gap = nStart - oEnd;
-      if (gap < breakThresholdMs) continue;
+      if (longestUnexcused(oEnd, nStart, iv) < breakThresholdMs) continue; // short, or excused
       if (oEnd < lookback) continue;
       if (isInVacation(s, oEnd)) continue;
       if (milestoneWindows.some(w => oEnd >= w.start && oEnd < w.end)) continue; // forgiven
@@ -144,7 +146,7 @@ export function computeEvents(changes: Change[], s: Settings, now = Date.now()):
     if (sorted.length > 0) {
       const latest   = sorted[0];
       const latestEnd = latest.endTime ? new Date(latest.endTime).getTime() : null;
-      if (latestEnd && now - latestEnd >= breakThresholdMs && latestEnd >= lookback
+      if (latestEnd && longestUnexcused(latestEnd, now, iv) >= breakThresholdMs && latestEnd >= lookback
           && !isInVacation(s, latestEnd)
           && !milestoneWindows.some(w => latestEnd >= w.start && latestEnd < w.end)) {
         events.push({
@@ -186,7 +188,8 @@ export function computeEvents(changes: Change[], s: Settings, now = Date.now()):
             deltaMs: -oRewardMs,
             applied: false,
           });
-        } else if (!wore && oPunishEnabled && oPunishMs > 0 && !isInVacation(s, w.start)) {
+        } else if (!wore && oPunishEnabled && oPunishMs > 0 && !isInVacation(s, w.start)
+                   && excusedMs(w.start, w.end, iv) < (w.end - w.start) / 2) {
           events.push({
             id: `overnight-miss:${dateStr}`,
             type: "punishment_overnight_miss",
@@ -205,7 +208,7 @@ export function computeEvents(changes: Change[], s: Settings, now = Date.now()):
   if (s.streakRewardEnabled) {
     const rDays = s.streakRewardDays;
     const rMs   = s.streakRewardHours * 3_600_000;
-    const segs  = computeStreakSegments(changes, breakThresholdMs);
+    const segs  = computeStreakSegments(changes, breakThresholdMs, iv);
 
     for (const seg of segs) {
       for (let n = rDays; n <= seg.dates.length; n += rDays) {
@@ -228,7 +231,7 @@ export function computeEvents(changes: Change[], s: Settings, now = Date.now()):
     const mDays      = s.milestoneDays;
     const windowMs   = s.milestoneWindowHours * 3_600_000;
     const missPunMs  = s.milestoneMissPunishmentHours * 3_600_000;
-    const segs       = computeStreakSegments(changes, breakThresholdMs);
+    const segs       = computeStreakSegments(changes, breakThresholdMs, iv);
 
     for (const seg of segs) {
       for (let n = mDays; n <= seg.dates.length; n += mDays) {
@@ -277,20 +280,24 @@ export function computeEvents(changes: Change[], s: Settings, now = Date.now()):
  * Add newly computed events to the stored log. Entries already in the log are
  * never replaced, so an applied event can't be applied twice.
  */
-export function mergeEventLog(log: PanelEvent[], computed: PanelEvent[]): PanelEvent[] {
-  const known  = new Set(log.map(e => e.id));
-  const merged = [...log];
+export function mergeEventLog(log: PanelEvent[], computed: PanelEvent[], now = Date.now()): PanelEvent[] {
+  // Events not applied yet that no longer compute (e.g. the break was excused) are dropped
+  const current = new Set(computed.map(e => e.id));
+  const kept   = log.filter(e => e.applied || current.has(e.id));
+  const known  = new Set(kept.map(e => e.id));
+  const merged = [...kept];
   for (const ev of computed) {
     if (!known.has(ev.id)) {
-      merged.push(ev);
+      merged.push({ ...ev, seenAt: now });
       known.add(ev.id);
     }
   }
   return merged;
 }
 
-export function pendingEvents(log: PanelEvent[]): PanelEvent[] {
-  return log.filter(e => !e.applied && e.deltaMs !== 0);
+/** Unapplied events whose grace period is over (graceMs after the server first saw them). */
+export function pendingEvents(log: PanelEvent[], now = Date.now(), graceMs = 0): PanelEvent[] {
+  return log.filter(e => !e.applied && e.deltaMs !== 0 && (e.seenAt ?? 0) + graceMs <= now);
 }
 
 // ── Utilities ─────────────────────────────────────────────────────────────────

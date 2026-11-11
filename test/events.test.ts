@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { computeEvents, mergeEventLog, pendingEvents } from "../src/core/events";
+import type { PanelEvent } from "../src/core/types";
 import { normalizeSettings } from "../src/core/settings";
 import { at, change, newestFirst } from "./helpers";
 
@@ -87,5 +88,21 @@ describe("overnight with a change still being worn", () => {
     const stillWearing = [change("2026-11-02T21:00", null)];
     const ev = computeEvents(stillWearing, s, at("2026-11-03T12:00"));
     expect(ev.filter(e => e.type === "punishment_overnight_miss")).toEqual([]);
+  });
+});
+
+describe("grace period and cancellation", () => {
+  const ev = (id: string, extra: Partial<PanelEvent> = {}): PanelEvent =>
+    ({ id, type: "punishment_streak_break", triggeredAt: 1, description: "", deltaMs: H, applied: false, ...extra });
+
+  it("new events wait out the grace period", () => {
+    const log = mergeEventLog([], [ev("a")], 1000);
+    expect(pendingEvents(log, 1000 + 11 * H, 12 * H)).toHaveLength(0);
+    expect(pendingEvents(log, 1000 + 12 * H, 12 * H)).toHaveLength(1);
+  });
+
+  it("unapplied events that stop computing (excused) are dropped, applied ones kept", () => {
+    const log = mergeEventLog([ev("gone"), ev("done", { applied: true })], [], 0);
+    expect(log.map(e => e.id)).toEqual(["done"]);
   });
 });
