@@ -58,31 +58,4 @@ DELETE FROM domainlist_by_group WHERE group_id = 0 AND domainlist_id IN (SELECT 
 INSERT OR IGNORE INTO domainlist_by_group (domainlist_id, group_id)
   SELECT d.id, gr.id FROM domainlist d JOIN gs_domains g ON d.domain = g.domain AND d.type = 3 JOIN "group" gr ON gr.name = g.grp;
 
--- ── Devices (by MAC) ─────────────────────────────────────────────────────────
--- kind: 'mine' = all four groups; 'work' = porn only
-CREATE TEMP TABLE gs_clients (mac TEXT, name TEXT, kind TEXT);
-INSERT INTO gs_clients VALUES
-  ('AA:BB:CC:DD:EE:FF', 'device',            'mine'),
-  ('AA:BB:CC:DD:EE:FF', 'device',            'mine'),
-  ('AA:BB:CC:DD:EE:FF', 'device',          'mine'),
-  ('AA:BB:CC:DD:EE:FF', 'device', 'mine'),
-  ('AA:BB:CC:DD:EE:FF', 'device',      'mine'),
-  ('AA:BB:CC:DD:EE:FF', 'device',       'mine'),
-  ('AA:BB:CC:DD:EE:FF', 'device',             'mine'),
-  ('AA:BB:CC:DD:EE:FF', 'device',          'mine'),
-  ('AA:BB:CC:DD:EE:FF', 'device',            'mine'),
-  ('AA:BB:CC:DD:EE:FF', 'device',  'mine'),
-  ('AA:BB:CC:DD:EE:FF', 'device',           'mine'),
-  ('AA:BB:CC:DD:EE:FF', 'device',     'mine'),
-  ('AA:BB:CC:DD:EE:FF', 'device',          'mine'),
-  ('AA:BB:CC:DD:EE:FF', 'device', 'work');
-
-INSERT OR IGNORE INTO client (ip, comment) SELECT mac, 'Goldstar: ' || name FROM gs_clients;
-INSERT OR IGNORE INTO client_by_group (client_id, group_id)
-  SELECT c.id, g.id FROM client c JOIN gs_clients gc ON c.ip = gc.mac JOIN "group" g
-  WHERE g.name IN ('gs-porn', 'gs-adult', 'gs-bedtime', 'gs-bypass') AND gc.kind = 'mine';
-INSERT OR IGNORE INTO client_by_group (client_id, group_id)
-  SELECT c.id, g.id FROM client c JOIN gs_clients gc ON c.ip = gc.mac JOIN "group" g
-  WHERE g.name = 'gs-porn' AND gc.kind = 'work';
-
 COMMIT;

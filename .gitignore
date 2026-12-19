@@ -27,3 +27,6 @@ vitest.config.*.timestamp-*
 
 # Python
 __pycache__/
+
+# Pi-hole device MACs (local only)
+integrations/pihole/devices.local.sql
